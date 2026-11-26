@@ -16,6 +16,7 @@ import { coachNow, goalProgress } from "@/lib/coach";
 import { repoShort } from "@/lib/config";
 import { inboxItems, type InboxItem } from "@/lib/inbox";
 import { today, type Today } from "@/lib/planner";
+import { agendaTasks } from "@/lib/todos";
 import { listJobs, readHeartbeat } from "@/lib/store";
 import { listRooms } from "@/lib/rooms";
 import { planUsage } from "@/lib/usage";
@@ -245,7 +246,7 @@ function UpNext({ day }: { day: Today }) {
   const now = Date.now();
   const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: day.tz, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
   const upcoming = day.events.filter((e) => !e.allDay && new Date(e.end).getTime() > now).slice(0, 4);
-  const tasks = [...day.todos.overdue, ...day.todos.today].slice(0, 4);
+  const tasks = agendaTasks(day.today, day.todos).slice(0, 4);
   const flag: Record<number, string> = { 3: "bg-bad", 2: "bg-warn", 1: "bg-codex" };
   return (
     <>

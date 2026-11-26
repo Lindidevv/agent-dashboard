@@ -163,3 +163,16 @@ test("deleted TickTick records still readable by ID are not resurrected", async 
  const result = await syncDashboardTasks(); assert.match(result.errors[t.id], /no longer listed/);
  assert.equal(creates, 1); assert.equal(remote[id].hidden, true); assert.equal(listTodos()[0].done, false);
 });
+
+test("a completion from TickTick also ends an active linked calendar session", async () => {
+ const t = addTodo({ title: "Complete on phone", day: day() });
+ const b = addBlock(day(), { title: t.title, start: "14:00", length: 60, taskId: t.id, kind: "task", status: "running" });
+ await sync();
+ const r = Object.values(remote)[0];
+ remote[r.id].status = 2;
+ await sync();
+ assert.equal(listTodos()[0].done, true);
+ const ended = activeBlocks(readPlan(day())).find((x) => x.id === b.id);
+ assert.equal(ended?.status, "done");
+ assert.ok(ended?.doneAt);
+});

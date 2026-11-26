@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { GoalPlan, PlanTalk } from "@/lib/mentor";
 import { cn } from "@/lib/utils";
-import { audioFilename, useRecorder } from "./use-recorder";
+import { useDictation } from "./transcribe-audio";
 
 // Planning together (v5.5). The card that says where Lind really is, in his words, and the talk that
 // turns a goal into a plan: the mentor's read, its questions, his answer, a draft he corrects by talking,
@@ -21,39 +21,15 @@ async function post(body: object) {
 // A box he can type in or talk into. What he says is added to what's there; a recording that fails to
 // transcribe is kept for another try.
 export function VoiceBox({ value, onChange, label, placeholder, rows = 4, disabled }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; rows?: number; disabled?: boolean }) {
-  const [hearing, setHearing] = useState(false);
-  const [err, setErr] = useState("");
-  const [unheard, setUnheard] = useState<Blob | null>(null);
-
-  async function hear(audio: Blob) {
-    setHearing(true);
-    setErr("");
-    setUnheard(null);
-    try {
-      const form = new FormData();
-      form.append("audio", audio, audioFilename(audio));
-      form.append("mode", "say");
-      const r = await fetch("/api/transcribe", { method: "POST", body: form });
-      const out = await r.json().catch(() => null);
-      if (!r.ok) throw new Error(out?.error ?? "Couldn't hear that.");
-      const said = String(out?.text ?? "").trim();
-      if (!said) throw new Error("Didn't catch anything. Try again?");
-      onChange(value.trim() ? `${value.trim()}\n${said}` : said);
-    } catch (e) {
-      setUnheard(audio);
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setHearing(false);
-    }
-  }
-  const mic = useRecorder(hear);
+  const voice = useDictation((said) => onChange(value.trim() ? `${value.trimEnd()}\n${said}` : said), { disabled });
+  const { mic, transcribing: hearing } = voice;
 
   return (
     <div>
       <div className="relative">
         <textarea
           value={mic.recording ? `Listening… ${mic.seconds}s. Tap stop when you're done.` : hearing ? "Hearing you…" : value}
-          readOnly={mic.recording || hearing}
+          readOnly={voice.busy}
           onChange={(e) => onChange(e.target.value)}
           rows={rows}
           aria-label={label}
@@ -62,18 +38,19 @@ export function VoiceBox({ value, onChange, label, placeholder, rows = 4, disabl
         />
         <button
           type="button"
-          onClick={() => void mic.toggle()}
-          disabled={disabled || hearing}
+          onClick={voice.toggle}
+          disabled={disabled || hearing || mic.starting}
           aria-label={mic.recording ? "Stop" : `Say it: ${label}`}
           className={cn("press absolute top-2 right-2 grid h-11 w-11 place-items-center rounded-[11px] transition-colors disabled:opacity-50", mic.recording ? "bg-bad text-white" : "bg-hud/15 text-hud hover:bg-hud/25")}
         >
-          {hearing ? <LoaderCircle className="h-4 w-4 animate-spin" /> : mic.recording ? <Square className="h-3.5 w-3.5" fill="currentColor" /> : <Mic className="h-4 w-4" />}
+          {(hearing || mic.starting) ? <LoaderCircle className="h-4 w-4 animate-spin" /> : mic.recording ? <Square className="h-3.5 w-3.5" fill="currentColor" /> : <Mic className="h-4 w-4" />}
         </button>
       </div>
-      {(mic.error || err) && <p className="mt-1.5 text-[12.5px] text-bad">{mic.error || err}</p>}
-      {unheard && (
-        <button type="button" onClick={() => void hear(unheard)} disabled={hearing} className="mt-1.5 flex h-9 items-center gap-1.5 text-[13px] text-muted hover:text-text">
-          <RotateCcw className="h-3.5 w-3.5" /> Your recording is safe. Try it again
+      <p role="status" className="sr-only">{voice.status}</p>
+      {voice.error && <p role="alert" className="mt-1.5 text-[12.5px] text-bad">{voice.error}</p>}
+      {voice.hasRetry && (
+        <button type="button" onClick={voice.retry} disabled={disabled || voice.busy} className="mt-1.5 flex h-9 items-center gap-1.5 text-[13px] text-muted hover:text-text">
+          <RotateCcw className="h-3.5 w-3.5" /> Retry transcription
         </button>
       )}
     </div>

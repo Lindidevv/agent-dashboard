@@ -1,6 +1,6 @@
 import { addDays, dayString } from "./calendar";
 import { coachTz, goalProgress, zonedMs } from "./coach";
-import { blockMinutes, readPlan, type DayPlan, type StoredBlock } from "./plan-store";
+import { blockMinutes, taskCompletions, isClosedReservation, readPlan, type DayPlan, type StoredBlock } from "./plan-store";
 
 // Accountability (v5.2, Lind's pick: "Goggins mode"). Every planned block is judged against the clock:
 // started on time (within 5 minutes), late, missed (never started), or left unfinished. The day's
@@ -55,7 +55,9 @@ export function judge(b: StoredBlock, day: string, nowMs: number, tz = coachTz()
 
 export function mirror(day: string, nowMs = Date.now(), tz = coachTz()): Mirror {
   const plan = readPlan(day);
+  const closed = taskCompletions(day);
   const rows = (plan?.blocks ?? [])
+    .filter((b) => !isClosedReservation(b, closed) || (closed.get(b.taskId!) ?? Infinity) >= zonedMs(day, b.end, tz))
     .map((b) => judge(b, day, nowMs, tz, plan))
     .filter((r): r is MirrorRow => !!r)
     .sort((a, z) => a.start.localeCompare(z.start));
@@ -89,9 +91,10 @@ export function mirror(day: string, nowMs = Date.now(), tz = coachTz()): Mirror 
 // its own any more; each one waits for his decision.
 export type Owed = { day: string; id: string; title: string; start: string; end: string; length: number; goalId?: string };
 export function owed(today: string, nowMs = Date.now(), tz = coachTz()): Owed[] {
+  const closed = taskCompletions(today);
   return [addDays(today, -1), today].flatMap((day) =>
     (readPlan(day)?.blocks ?? [])
-      .filter((b) => b.kind !== "break" && b.status === "planned" && !b.startedAt && !b.rescheduledTo && nowMs >= zonedMs(day, b.end, tz))
+      .filter((b) => !isClosedReservation(b, closed) && b.kind !== "break" && b.status === "planned" && !b.startedAt && !b.rescheduledTo && nowMs >= zonedMs(day, b.end, tz))
       .map((b) => ({ day, id: b.id, title: b.title, start: b.start, end: b.end, length: Math.max(10, mins(b.end) - mins(b.start)), goalId: b.goalId })),
   );
 }

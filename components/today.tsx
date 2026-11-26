@@ -28,7 +28,7 @@ export const KIND_STYLE: Record<PlanBlock["kind"], { label: string; bar: string;
   routine: { label: "Routine", bar: "bg-faint", text: "text-muted" },
 };
 
-type Plan = { blocks: PlanBlock[]; summary: string; day: string; tz: string };
+type Plan = { blocks: PlanBlock[]; summary: string; day: string; tz: string; baseRevision: string };
 
 export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean; planned: number; initialNote?: string }) {
   const router = useRouter();

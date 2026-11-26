@@ -4,7 +4,7 @@ import { calendarBusy, clockNow, coachNow, coachTz, goalProgress, nextFreeSlot }
 import { goalById } from "@/lib/goals";
 import { groqJSON } from "@/lib/groq";
 import { addBlock, addCheckin, setBlockStatus, shrinkBlock, type BlockAction, type Mood } from "@/lib/plan-store";
-import { finishTodo } from "@/lib/todo-actions";
+import { finishLinkedBlock } from "@/lib/todo-actions";
 import { guarded } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -42,6 +42,11 @@ async function POST_(request: Request) {
       ).catch(() => null);
       return NextResponse.json({ steps: (out?.steps ?? []).filter((s) => typeof s === "string").slice(0, 3) });
     }
+    if (action === "done" && b.completeTask) {
+      const completed = await finishLinkedBlock(day, b.id);
+      if (!completed?.plan) return NextResponse.json({ error: "That block or its task is no longer in the plan." }, { status: 404 });
+      return NextResponse.json({ ok: true, now: coachNow(), warning: completed.warning });
+    }
     const plan =
       action === "shrink"
         ? shrinkBlock(day, b.id, clockNow(tz))
@@ -51,10 +56,7 @@ async function POST_(request: Request) {
             : null
           : setBlockStatus(day, b.id, action as BlockAction);
     if (!plan) return NextResponse.json({ error: "That block isn't in today's plan any more." }, { status: 404 });
-    const taskId = plan.blocks.find((x) => x.id === b.id)?.taskId;
-    let warning: string | undefined;
-    if (action === "done" && b.completeTask && taskId) ({ warning } = await finishTodo(taskId, true));
-    return NextResponse.json({ ok: true, now: coachNow(), warning });
+    return NextResponse.json({ ok: true, now: coachNow() });
   }
   if (action === "focus" || action === "plan") {
     const goal = goalById(b?.goalId);

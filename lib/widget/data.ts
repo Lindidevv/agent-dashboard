@@ -6,7 +6,7 @@ import { coachNow, coachTz, dayProgress, goalProgress, zonedMs } from "../coach"
 import { activeBlocks, readPlan } from "../plan-store";
 import { habitsFor } from "../habits";
 import { readJob, type Job } from "../store";
-import { todosFor } from "../todos";
+import { agendaTasks, todosFor } from "../todos";
 import { dataDir } from "../tenant";
 
 // Reads only: no planner generation, task imports, sync, goal mirrors, or calendar writes.
@@ -43,12 +43,14 @@ export async function readWidgetData(at = new Date()) {
     Date.parse(e.end) >= dayEnd ? 1440 : minutes(e.end),
   ]);
   const progress = await dayProgress(at, busy);
+  const tasks = todosFor(day);
+  const activeTasks = agendaTasks(day, tasks);
   return {
     progress,
     agents: jobs.map((job) => ({ id: job.id, agent: job.agent, status: job.status, title: job.title })),
     at: at.toISOString(), tz, day,
     blocks: activeBlocks(readPlan(day)),
-    tasks: todosFor(day),
+    tasks: { ...tasks, today: activeTasks.filter((t) => !tasks.overdue.includes(t)), overdue: activeTasks.filter((t) => tasks.overdue.includes(t)) },
     goals: goalProgress(at),
     focus: coachNow(at),
     habits: habitsFor(day),

@@ -108,11 +108,11 @@ export function FocusView() {
             {busy === "start" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Start now
           </button>
         ) : (
-          <button onClick={() => void run({ action: "done", id: b.id })} disabled={!!busy} className="press flex h-12 items-center gap-2 rounded-[14px] bg-ok px-6 text-[15px] font-semibold text-bg">
-            {busy === "done" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Finish block
+          <button onClick={() => void run({ action: "done", id: b.id, completeTask: !!b.taskId && !b.taskDone })} disabled={!!busy} className="press flex h-12 items-center gap-2 rounded-[14px] bg-ok px-6 text-[15px] font-semibold text-bg">
+            {busy === "done" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} {b.taskId && !b.taskDone ? "Complete task" : "Finish block"}
           </button>
         )}
-        {b.taskId && !b.taskDone && <button onClick={() => void run({ action: "done", id: b.id, completeTask: true })} disabled={!!busy} className="press h-12 rounded-[14px] border border-ok/40 px-4 text-sm text-ok">Complete task</button>}
+        {b.taskId && !b.taskDone && <button onClick={() => void run({ action: "done", id: b.id, completeTask: !running })} disabled={!!busy} className="press h-12 rounded-[14px] border border-line px-4 text-sm text-muted">{running ? "End session only" : "Complete task"}</button>}
         <button onClick={() => void run({ action: "shrink", id: b.id })} disabled={!!busy} className="press flex h-12 items-center gap-2 rounded-[14px] border border-line px-4 text-sm text-muted hover:text-text">
           <Minimize2 className="h-4 w-4" /> Just 25 minutes
         </button>

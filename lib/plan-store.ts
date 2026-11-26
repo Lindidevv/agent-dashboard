@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { addDays, type PlanBlock } from "./calendar";
+import { addDays, dayString, type PlanBlock } from "./calendar";
 
 import { withLock } from "./file-lock";
 import { linkPlanTasks } from "./plan-tasks";
-import { dataDir } from "./tenant";
+import { dataDir, userTz } from "./tenant";
+import { listTodos } from "./todos";
 
 // The authoritative record of what Lind planned and what actually happened, one JSON file per day.
 // The vault note and the Google Calendar events are mirrors: replanning rewrites those, so ticks and
@@ -151,6 +152,9 @@ function savePlanUnlocked(day: string, blocks: PlanBlock[], meta: { tz?: string;
       // Done / blocked / running survive a replan. A moved block that reappears is deliberately re-added.
       status: old && old.status !== "dropped" && old.status !== "moved" ? old.status : "planned",
       movedTo: old?.movedTo,
+      rescheduledTo: old?.rescheduledTo,
+      rescheduledFrom: old?.rescheduledFrom,
+      excuse: old?.excuse,
       updatedAt: old?.updatedAt,
       startedAt: old?.startedAt,
       doneAt: old?.doneAt,
@@ -224,8 +228,24 @@ function setBlockStatusUnlocked(day: string, id: string, action: BlockAction): D
   return plan;
 }
 
+// A task completed on or before this date closes unused reservations without rewriting
+// history or pretending there was a work session. Reopening it restores its reservations.
+export function taskCompletions(day: string): Map<string, number> {
+  const tz = userTz();
+  return new Map(listTodos().flatMap((t) => {
+    const at = Date.parse(t.doneAt ?? "");
+    return t.done && Number.isFinite(at) && dayString(tz, new Date(at)) <= day ? [[t.id, at] as const] : [];
+  }));
+}
+
+export function isClosedReservation(b: StoredBlock, closed: Pick<ReadonlyMap<string, number>, "has">): boolean {
+  return b.status !== "done" && !!b.taskId && closed.has(b.taskId);
+}
+
 export function activeBlocks(plan: DayPlan | null): StoredBlock[] {
-  return (plan?.blocks ?? []).filter(active);
+  if (!plan) return [];
+  const closed = plan.blocks.some((b) => b.taskId) ? taskCompletions(plan.day) : new Map<string, number>();
+  return plan.blocks.filter((b) => active(b) && !isClosedReservation(b, closed));
 }
 
 function daysOfWeek(day: string): string[] {

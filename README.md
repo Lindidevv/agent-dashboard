@@ -152,7 +152,7 @@ permissions, Bluetooth routing, iOS playback restrictions, and perceived Albania
 
 ### v5 settings (all optional, in /etc/agent-dashboard.env)
 - Tasks live in the dashboard (`data/todos.json`). With TickTick connected, every task source (voice, planner, manual, email and journal) exports automatically. The runner and web server check every 30 seconds under a shared lock; Today shows sync status, failures and **Sync now**. Title, notes, priority, dates, checklist items and explicit completion/reopening sync both ways. If both apps edit the same field between checks, the dashboard wins that field; independent remote edits are preserved. Failures stay visible and retry. Deleting/undoing a dashboard task deletes its linked TickTick copy. A missing remote task raises an error and never marks local work complete.
-- Planner work blocks link to a task (reused on replanning); appointments, routines and breaks stay distinct. Google Calendar holds tagged time reservations and TickTick holds the work to finish. **Finish block** records a session only; **Complete task** explicitly completes the linked work. Elapsed time never completes a task. Task deadlines stay separate from work sessions, which appear in TickTick notes with their full time ranges. Replanning updates tagged reservations in place and preserves appointments and past sessions. Background sync repairs missing future reservations and mirrors moved blocks.
+- Planner work blocks link to a task (reused on replanning); appointments, routines and breaks stay distinct. Google Calendar holds tagged time reservations and TickTick holds the work to finish. **Complete task** checks off the work from either Tasks or the linked time block; unused reservations no longer require another checkoff. **End session only** keeps the task open without losing the time you spent. Missed work stays in its original day or All tasks unless deliberately rescheduled. Elapsed time never completes a task. Task deadlines stay separate from work sessions, which appear in TickTick notes with their full time ranges. Replanning updates tagged reservations in place and preserves appointments and past sessions. Background sync repairs missing future reservations and mirrors moved blocks.
 - The Day assistant: `SOL_MODEL` (gpt-6.1-sol), `SOL_EFFORT` (medium), `SOL_ENABLED=0` to fall back to Nemotron/Groq everywhere. Briefings at `BRIEF_MORNING_AT` (07:30), `BRIEF_MIDDAY_AT` (13:00), `BRIEF_EVENING_AT` (21:25); progress pushes at `PROGRESS_AT` (16:00,19:00). The "still no plan" nudge moved to `COACH_PLAN_AT` 08:15. Sol runs through the agent user's Codex login (`CODEX_HOME`), one call at a time.
 - The Roast room judge is Sol first, then Nemotron, then Groq.
 - Memory sources: `runner/sources.ts` syncs GitHub PRs/issues (`GITHUB_READ_TOKEN`) and calendar history into `data/sources/` hourly (`SOURCES_ENABLED=0` stops it). Saved links use `FIRECRAWL_API_KEY` (article text) and `SUPADATA_API_KEY` (YouTube transcripts, native captions only).
@@ -171,3 +171,11 @@ Authorization bearer header. Login and handoff authentication are unchanged. New
 the token; existing installations need the root-only provisioning step. Obtain the value privately
 from the `WIDGET_READ_TOKEN` entry in `/etc/agent-dashboard.env`, preferably through your password
 manager on the iPhone. See [deployment, retrieval, and verification instructions](deploy/WIDGET.md).
+
+The Today and Goals dictation flow shows an editable transcript before creating
+task or block suggestions. Failed uploads can be retried on the same page
+without recording again. Transcription normally stays with the first configured
+provider (Groq, OpenAI, then Gemini). Leave
+`TRANSCRIPTION_FALLBACK_PROVIDERS` unset unless you want failed recordings to be
+sent to the next configured provider and its quota. The retry does not send
+personalized vocabulary to backup providers.

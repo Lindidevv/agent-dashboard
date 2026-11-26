@@ -281,12 +281,12 @@ export function blockPace(blocks: StoredBlock[], nowMin: number, nowMs: number):
 // Optional read-only calendar snapshot lets image consumers avoid network/auth side effects.
 // Existing callers retain the live calendar calculation.
 export async function dayProgress(at = new Date(), calendarSnapshot?: [number, number][]): Promise<DayProgress> {
-  const { todosFor, remainingMin } = await import("./todos");
+  const { agendaTasks, todosFor, remainingMin } = await import("./todos");
   const tz = coachTz();
   const day = dayString(tz, at);
   const c = coachNow(at);
   const t = todosFor(day);
-  const open = [...t.overdue, ...t.today];
+  const open = agendaTasks(day, t);
   const doneEst = t.done.reduce((s, x) => s + x.estimateMin, 0);
   const openEst = open.reduce((s, x) => s + x.estimateMin, 0);
   const workLeftMin = open.reduce((s, x) => s + remainingMin(x), 0);

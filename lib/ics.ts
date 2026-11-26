@@ -228,11 +228,13 @@ export function eventsFromIcs(text: string, fromMs: number, toMs: number, tz: st
 }
 
 // Every feed's events between two instants, from the copies on disk.
-export function icsEvents(fromMs: number, toMs: number, tz: string): CalEvent[] {
+export function icsEvents(fromMs: number, toMs: number, tz: string, { strict = false }: { strict?: boolean } = {}): CalEvent[] {
   return listFeeds().flatMap((f) => {
     try {
+      if (strict && f.error) throw new Error("Last refresh failed");
       return eventsFromIcs(fs.readFileSync(cacheFile(f.id), "utf8"), fromMs, toMs, tz, f.name, `ics-${f.id}`);
     } catch {
+      if (strict) throw new Error("A connected calendar link could not be verified.");
       return [];
     }
   });

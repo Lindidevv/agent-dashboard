@@ -2,10 +2,10 @@
 
 import { BookOpen, CalendarPlus, Check, Copy, Flag, LoaderCircle, Mic, Repeat, RotateCcw, Square, Target, TimerReset, ListTodo, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { SayDraft, SayItem, SayResult } from "@/lib/say";
 import { cn } from "@/lib/utils";
-import { audioFilename, useRecorder } from "./use-recorder";
+import { useDictation } from "./transcribe-audio";
 
 // "Say it" (v5.2): one mic for Today and Goals. Talk (or type) — "gym at 6 for an hour, finish the
 // 383 pitch today, new goal: save 2k by March" — and it lands as time blocks, tasks, events and goals,
@@ -37,19 +37,22 @@ function detail(it: SayItem, today: string): string {
 
 export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitch today, new goal…", from = "today" }: { placeholder?: string; from?: "today" | "goals" }) {
   const router = useRouter();
+  const transcriptId = useId();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"" | "hearing" | "sorting">("");
+  const [busy, setBusy] = useState<"" | "sorting">("");
   const [heard, setHeard] = useState("");
+  const [transcript, setTranscript] = useState<string | null>(null);
   const [results, setResults] = useState<(SayResult & { undone?: boolean })[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
   const today = new Date().toLocaleDateString("en-CA");
   const [err, setErr] = useState("");
   const [leftover, setLeftover] = useState(""); // his words, when they didn't become cards
-  const [unheard, setUnheard] = useState<Blob | null>(null); // a recording that didn't transcribe
   const [saved, setSaved] = useState(false);
+  const voice = useDictation(setTranscript, { disabled: !!busy || transcript !== null, readyText: "Transcript ready to review." });
+  const { mic } = voice;
 
   async function send(said: string) {
-    if (!said.trim()) return;
+    if (!said.trim() || busy || voice.isBusy()) return;
     setBusy("sorting");
     setErr("");
     setSaved(false);
@@ -75,6 +78,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
 
   // Save the kept cards.
   async function add() {
+    if (busy || voice.isBusy()) return;
     const items = cards.filter((c) => c.keep && c.item.title.trim()).map((c) => c.item);
     if (!items.length) return setCards([]);
     setBusy("sorting");
@@ -101,6 +105,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
     setErr("");
   }
   async function toJournal() {
+    if (busy || voice.isBusy()) return;
     setBusy("sorting");
     setErr("");
     try {
@@ -124,28 +129,6 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       }),
     );
 
-  async function hear(audio: Blob) {
-    setBusy("hearing");
-    setErr("");
-    setUnheard(null);
-    try {
-      const form = new FormData();
-      form.append("audio", audio, audioFilename(audio));
-      form.append("mode", "say");
-      const r = await fetch("/api/transcribe", { method: "POST", body: form });
-      const out = await r.json().catch(() => null);
-      if (!r.ok) throw new Error(out?.error ?? "Couldn't hear that — try again or type it.");
-      const said = String(out?.text ?? "").trim();
-      if (!said) throw new Error("Didn't catch anything — try again.");
-      await send(said);
-    } catch (e) {
-      setUnheard(audio);
-      setErr(e instanceof Error ? e.message : String(e));
-      setBusy("");
-    }
-  }
-  const mic = useRecorder(hear);
-
   async function undo(i: number) {
     const r = results[i];
     if (!r.undo) return;
@@ -161,41 +144,53 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void send(text);
+          if (!busy && !voice.isBusy() && transcript === null) void send(text);
         }}
         className="flex items-center gap-2 p-2"
       >
         <button
           type="button"
-          onClick={() => void mic.toggle()}
-          disabled={!!busy && !mic.recording}
-          aria-label={mic.recording ? "Stop and add" : "Say it"}
+          onClick={voice.toggle}
+          disabled={!!busy || mic.starting || voice.transcribing || transcript !== null}
+          aria-label={mic.recording ? "Stop recording" : "Say it"}
           className={cn(
             "press grid h-12 w-12 shrink-0 place-items-center rounded-[14px] transition-colors",
             mic.recording ? "bg-bad text-white" : "bg-hud/15 text-hud hover:bg-hud/25",
           )}
         >
-          {busy && !mic.recording ? <LoaderCircle className="h-5 w-5 animate-spin" /> : mic.recording ? <Square className="h-4 w-4" fill="currentColor" /> : <Mic className="h-5 w-5" />}
+          {(busy || mic.starting || voice.transcribing) && !mic.recording ? <LoaderCircle className="h-5 w-5 animate-spin" /> : mic.recording ? <Square className="h-4 w-4" fill="currentColor" /> : <Mic className="h-5 w-5" />}
         </button>
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={mic.recording ? `Listening… ${mic.seconds}s — tap ■ when done` : busy === "hearing" ? "Hearing you…" : busy === "sorting" ? "Sorting it into your day…" : placeholder}
+          readOnly={!!busy || voice.busy || transcript !== null}
+          placeholder={mic.recording ? `Listening… ${mic.seconds}s — tap ■ when done` : voice.transcribing ? "Hearing you…" : busy === "sorting" ? "Sorting it into your day…" : placeholder}
           aria-label="Say or type tasks, blocks, events or goals"
           className="bare-field h-12 min-w-0 flex-1 bg-transparent px-1 text-[15px] placeholder:text-faint focus:outline-none"
         />
         {text.trim() && (
-          <button type="submit" disabled={!!busy} className="press h-10 shrink-0 rounded-[11px] bg-text px-3.5 text-sm font-medium text-bg">
+          <button type="submit" disabled={!!busy || voice.busy || transcript !== null} className="press h-10 shrink-0 rounded-[11px] bg-text px-3.5 text-sm font-medium text-bg">
             Add
           </button>
         )}
       </form>
-      {(mic.error || err) && <p className="border-t border-line px-4 py-2 text-[12.5px] text-bad">{mic.error || err}</p>}
-      {unheard && (
+      <p role="status" className="sr-only">{voice.status}</p>
+      {(voice.error || err) && <p role="alert" className="border-t border-line px-4 py-2 text-[12.5px] text-bad">{voice.error || err}</p>}
+      {voice.hasRetry && (
         <div className="border-t border-line px-4 py-2.5">
-          <button onClick={() => void hear(unheard)} disabled={!!busy} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
-            <RotateCcw className="h-3.5 w-3.5" /> Your recording is safe. Try it again
+          <button type="button" onClick={voice.retry} disabled={!!busy || voice.busy || transcript !== null} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
+            <RotateCcw className="h-3.5 w-3.5" /> Retry transcription
           </button>
+        </div>
+      )}
+      {transcript !== null && (
+        <div className="border-t border-line p-3 sm:px-4">
+          <label className="mb-1.5 block text-[13px] font-medium text-text" htmlFor={transcriptId}>Check your transcript</label>
+          <textarea id={transcriptId} value={transcript} onChange={(e) => setTranscript(e.target.value)} rows={4} className="w-full rounded-[12px] border border-line bg-black/30 px-3 py-2.5 text-[14.5px] leading-relaxed" />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => { const spoken = transcript.trim(); if (!spoken) return; setTranscript(null); void send(text.trim() ? `${text.trim()}\n${spoken}` : spoken); }} className="press h-11 rounded-[12px] bg-text px-3.5 text-sm font-semibold text-bg disabled:opacity-50">Review tasks</button>
+            <button type="button" onClick={() => setTranscript(null)} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm text-muted">Discard transcript</button>
+          </div>
         </div>
       )}
       {saved && <p className="border-t border-line px-4 py-2 text-[12.5px] text-ok">Saved to today&apos;s journal.</p>}
@@ -203,13 +198,13 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
         <div className="border-t border-line p-3 sm:px-4">
           <textarea value={leftover} onChange={(e) => setLeftover(e.target.value)} rows={5} aria-label="What you said" className="w-full rounded-[12px] border border-line bg-black/30 px-3 py-2.5 text-[14.5px] leading-relaxed" />
           <div className="mt-2 flex flex-wrap gap-2">
-            <button onClick={() => void send(leftover)} disabled={!!busy || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] bg-text px-3.5 text-[13.5px] font-semibold text-bg disabled:opacity-50">
+            <button onClick={() => void send(leftover)} disabled={!!busy || voice.busy || transcript !== null || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] bg-text px-3.5 text-[13.5px] font-semibold text-bg disabled:opacity-50">
               <RotateCcw className="h-3.5 w-3.5" /> Try again
             </button>
-            <button onClick={oneTask} disabled={!!busy || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
+            <button onClick={oneTask} disabled={!!busy || voice.busy || transcript !== null || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
               <ListTodo className="h-3.5 w-3.5" /> Make it one task
             </button>
-            <button onClick={() => void toJournal()} disabled={!!busy || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
+            <button onClick={() => void toJournal()} disabled={!!busy || voice.busy || transcript !== null || !leftover.trim()} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line-hi px-3.5 text-[13.5px] disabled:opacity-50">
               <BookOpen className="h-3.5 w-3.5" /> Save to journal
             </button>
           </div>

@@ -28,6 +28,8 @@ export type Todo = {
   updatedAt: string;
   source: "dashboard" | "ticktick" | "assistant" | "email" | "journal" | "mentor";
   link?: string; // where it came from (the email, …)
+  emailThread?: string; // account-scoped thread identity used only for email task deduplication
+  emailOrigin?: { titleKey: string; receivedAt: string; due?: string }; // last source message and last automated deadline
   ticktick?: { id: string; projectId: string; pending?: boolean }; // pending: completing it in TickTick failed, retry
 };
 
@@ -55,6 +57,10 @@ function clean(t: Partial<Todo> | null | undefined): Todo | null {
     updatedAt: t.updatedAt ?? new Date().toISOString(),
     source: (["ticktick", "assistant", "email", "journal", "mentor"] as const).includes(t.source as "email") ? (t.source as Todo["source"]) : "dashboard",
     link: typeof t.link === "string" && /^(https?:\/\/|\/[a-z])/.test(t.link) ? t.link : undefined, // a web address, or a page in this app
+    emailThread: t.source === "email" && typeof t.emailThread === "string" ? t.emailThread : undefined,
+    emailOrigin: t.source === "email" && typeof t.emailOrigin?.titleKey === "string" && Number.isFinite(Date.parse(t.emailOrigin.receivedAt))
+      ? { titleKey: t.emailOrigin.titleKey, receivedAt: t.emailOrigin.receivedAt, due: DUE.test(t.emailOrigin.due ?? "") ? t.emailOrigin.due : undefined }
+      : undefined,
     ticktick: t.ticktick?.id ? { id: String(t.ticktick.id), projectId: String(t.ticktick.projectId ?? ""), pending: t.ticktick.pending ? true : undefined } : undefined,
   };
 }
@@ -165,7 +171,9 @@ function importTickTickUnlocked(tasks: { id: string; projectId: string; title: s
   };
   let n = 0;
   for (const x of tasks) {
-    if (known.has(x.id)) continue;
+    // The sync loop recovers managed copies using this marker. Importing one as an unrelated
+    // TickTick task before recovery would duplicate local work after a lost create response.
+    if (known.has(x.id) || /(?:^|\n)Dashboard task: t-[a-z\d-]+(?:\r?\n|$)/i.test(x.content ?? "")) continue;
     known.add(x.id);
     const d = x.due ? (DAY.test(x.due) ? { day: x.due, time: "" } : local(x.due)) : null;
     const t = clean({
@@ -196,23 +204,68 @@ function importTickTickUnlocked(tasks: { id: string; projectId: string; title: s
   return n;
 }
 
-// Tasks the runner read out of email (lib/mail-actions.ts), added once each — like TickTick, a task
-// deleted here never comes back.
-function importEmailTasksUnlocked(actions: { id: string; needsAction: boolean; title?: string; due?: string; estimateMin?: number; priority?: Priority; link?: string; from?: string }[], today: string): number {
+// A dismissed/deleted email task does not reappear. Deterministic IDs also prevent duplication if
+// the task write succeeded but the import-ledger write was interrupted.
+type EmailTask = { id: string; needsAction: boolean; title?: string; due?: string; estimateMin?: number; priority?: Priority; link?: string; from?: string; thread?: string; receivedAt?: string };
+const emailHash = (value: string) => crypto.createHash("sha256").update(value).digest("hex").slice(0, 24);
+const emailTitleKey = (title: string) => title.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+const mailActionKey = (thread: string | undefined, title: string) => thread && title ? JSON.stringify([thread, title]) : undefined;
+
+function importEmailTasksUnlocked(actions: EmailTask[], today: string): number {
   const known = readImported();
-  const add = actions.filter((a) => a.needsAction && a.title && !known.has(`email:${a.id}`));
-  if (!add.length) return 0;
   const all = listTodos();
+  const ids = new Set(all.map((t) => t.id));
+  const removedIds = new Set(deletedTaskLinks().map((t) => t.taskId));
+  const byThread = new Map<string, Todo>(), byLink = new Map<string, Todo>();
+  const index = (task: Todo) => {
+    if (task.source !== "email") return;
+    const title = task.emailOrigin?.titleKey ?? emailTitleKey(task.title);
+    for (const [map, key] of [[byThread, mailActionKey(task.emailThread, title)], [byLink, mailActionKey(task.link, title)]] as const) {
+      if (key && (!map.has(key) || !task.done)) map.set(key, task);
+    }
+  };
+  for (const t of all) index(t);
   const at = new Date().toISOString();
-  for (const a of add) {
-    known.add(`email:${a.id}`);
-    const t = clean({ id: newId(), title: a.title, notes: a.from ? `From ${a.from}` : undefined, priority: a.priority ?? 1, estimateMin: a.estimateMin ?? 15, day: a.due && a.due.slice(0, 10) > today ? a.due.slice(0, 10) : today, due: a.due, subtasks: [], done: false, createdAt: at, updatedAt: at, source: "email", link: a.link });
-    if (t) all.push(t);
+  let added = 0, consumed = 0, changed = false;
+  for (const a of actions) {
+    const key = `email:${a.id}`;
+    if (!a.needsAction || !a.title || known.has(key)) continue;
+    const id = `t-mail-${emailHash(a.id)}`;
+    const title = emailTitleKey(a.title);
+    const threadKey = mailActionKey(a.thread, title), linkKey = mailActionKey(a.link, title);
+    const provenanceKey = threadKey ? `email-action:${emailHash(threadKey)}` : undefined;
+    const prior = (threadKey ? byThread.get(threadKey) : undefined) ?? (linkKey ? byLink.get(linkKey) : undefined);
+    if (prior) {
+      const source = prior.emailOrigin;
+      if (!prior.done && source && a.receivedAt && Date.parse(a.receivedAt) > Date.parse(source.receivedAt)) {
+        // Enrich only an unchanged, auto-managed deadline. Never overwrite a manual/TickTick
+        // deadline, and never move the day the user scheduled. An omitted deadline is not a removal.
+        if (a.due && DUE.test(a.due) && prior.due === source.due && prior.due !== a.due) {
+          prior.due = a.due;
+          source.due = a.due;
+          prior.updatedAt = at;
+        }
+        source.receivedAt = a.receivedAt;
+        changed = true;
+      }
+    } else if (!ids.has(id) && !removedIds.has(id) && (!provenanceKey || !known.has(provenanceKey))) {
+      const task = clean({ id, title: a.title, notes: a.from ? `From ${a.from}` : undefined, priority: a.priority ?? 1, estimateMin: a.estimateMin ?? 15, day: a.due && a.due.slice(0, 10) > today ? a.due.slice(0, 10) : today, due: a.due, subtasks: [], done: false, createdAt: at, updatedAt: at, source: "email", link: a.link, emailThread: a.thread, emailOrigin: a.receivedAt ? { titleKey: title, receivedAt: a.receivedAt, due: a.due } : undefined });
+      if (!task) continue;
+      all.push(task);
+      ids.add(id);
+      index(task);
+      added++;
+    }
+    known.add(key);
+    if (provenanceKey) known.add(provenanceKey);
+    consumed++;
   }
-  writeTodos(all);
-  fs.writeFileSync(`${importedFile()}.${process.pid}.tmp`, JSON.stringify([...known].slice(-5000)));
-  fs.renameSync(`${importedFile()}.${process.pid}.tmp`, importedFile());
-  return add.length;
+  if (added || changed) writeTodos(all);
+  if (consumed) {
+    fs.writeFileSync(`${importedFile()}.${process.pid}.tmp`, JSON.stringify([...known].slice(-5000)));
+    fs.renameSync(`${importedFile()}.${process.pid}.tmp`, importedFile());
+  }
+  return added;
 }
 
 const dueDay = (t: Todo) => t.due?.slice(0, 10);
@@ -229,6 +282,14 @@ export function todosFor(day: string, all = listTodos()) {
     done: all.filter((t) => t.done && t.doneAt && localDay(t.doneAt) === day).sort((a, z) => (z.doneAt ?? "").localeCompare(a.doneAt ?? "")),
     later: open.filter((t) => t.day > day).sort((a, z) => a.day.localeCompare(z.day) || rank(a, z)),
   };
+}
+
+export function agendaTasks<T extends { day: string; due?: string }>(day: string, groups: { today: T[]; overdue: T[]; later?: T[] }): T[] {
+  return [
+    ...groups.overdue.filter((t) => t.day === day || t.due?.slice(0, 10) === day),
+    ...groups.today,
+    ...(groups.later ?? []).filter((t) => t.due?.slice(0, 10) === day),
+  ];
 }
 
 // Share of a task done: subtasks count when there are any.
@@ -255,7 +316,7 @@ export function importTickTick(tasks: { id: string; projectId: string; title: st
   return withLock("todos", () => importTickTickUnlocked(tasks, today, tz));
 }
 
-export function importEmailTasks(actions: { id: string; needsAction: boolean; title?: string; due?: string; estimateMin?: number; priority?: Priority; link?: string; from?: string }[], today: string): number {
+export function importEmailTasks(actions: EmailTask[], today: string): number {
   return withLock("todos", () => importEmailTasksUnlocked(actions, today));
 }
 

@@ -1,7 +1,7 @@
 import { addDays } from "./calendar";
 import { coachNow, goalProgress } from "./coach";
 import { habitsFor, type HabitDay } from "./habits";
-import { listTodos, todoPercent, todosFor, type Todo } from "./todos";
+import { agendaTasks, listTodos, todoPercent, todosFor, type Todo } from "./todos";
 
 // The day board (v5.3): one list for a day — habits, tasks, and (today) the goals' week — each row
 // filling up as it's done, plus the week strip's rings. Shared by Today's server render and
@@ -15,7 +15,7 @@ const task = (t: Todo, overdue = false): BoardTask => ({ id: t.id, title: t.titl
 
 function tasksOn(day: string, today: string, all: Todo[]): BoardTask[] {
   const t = todosFor(day, all);
-  if (day === today) return [...t.overdue.map((x) => task(x, true)), ...t.today.map((x) => task(x)), ...t.done.map((x) => task(x))];
+  if (day === today) return [...agendaTasks(day, t).map((x) => task(x, t.overdue.includes(x))), ...t.done.map((x) => task(x))];
   // Another day: what was done that day, and what was (or is) planned for it and still open.
   return [...all.filter((x) => !x.done && x.day === day).map((x) => task(x)), ...t.done.map((x) => task(x))];
 }

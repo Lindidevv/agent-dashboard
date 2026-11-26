@@ -1,12 +1,11 @@
 import { keptStreak, mirror, mirrorText } from "../lib/accountability";
-import { syncCalendar } from "../lib/autopilot";
 import { addDays } from "../lib/calendar";
-import { buildRecap, calendarBusy, clockNow, coachNow, coachTz, goalProgress, nextFreeSlot, readRecap, saveRecap, zonedMs } from "../lib/coach";
+import { buildRecap, clockNow, coachNow, coachTz, goalProgress, readRecap, saveRecap, zonedMs } from "../lib/coach";
 import { coachMoments } from "../lib/coach-moments";
 import { tally } from "../lib/day-tally";
 import { groqJSON } from "../lib/groq";
 import { readPush, writePush } from "../lib/goggins";
-import { activeBlocks, readPlan, rescheduleBlock } from "../lib/plan-store";
+import { activeBlocks, readPlan } from "../lib/plan-store";
 import { assistantTick, eveningNote } from "./assistant";
 import { autopilotTick, stepSettled } from "./autopilot";
 import { buddyTick } from "./buddy";
@@ -17,10 +16,7 @@ import { perTenant } from "../lib/tenant";
 // it hasn't been started 10 minutes in, a halfway check-in on long blocks, "done?" at the end, a
 // plan reminder at 07:30 when there's no plan, and the 21:30 recap scored against his goals.
 // Every push opens /focus on that block, where one tap starts, finishes, shrinks or moves it.
-// Goggins mode (v5.2, Lind's pick): the wording has no cushion; a block that comes and goes without
-// being started goes back into free time today, as often as it's missed; only he pushes to tomorrow (v5.4.1); the recap is the
-// "accountability mirror" — said vs did, block by block — with the kept-days streak; and at 07:40
-// (after Autopilot's morning plan) a long push in the spirit of David Goggins, written from his record.
+// Missed sessions stay in the record. Only explicit rescheduling creates a new reservation.
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), "coach:", ...a);
 // The morning briefing goes out at 07:30; this nudge only comes if there's still no plan after it.
@@ -73,33 +69,6 @@ async function run(tz: string, minute: string) {
       expiresAt: new Date(b.endMs + 30 * 60_000).toISOString(),
     });
     if (sent) log(m.kind, b.id);
-  }
-
-  // A block that came and went without being started goes back into free time today — every time it's
-  // missed, not just once (v5.4.1, Lind: "rescheduling should happen automatically until I clearly say I
-  // can't finish"). Only he moves anything to tomorrow. When today has no room left, it waits on Home
-  // and Today for his call: push to tomorrow, or drop it with a reason.
-  for (const b of blocks) {
-    if (b.kind === "break" || b.status !== "planned" || b.startedAt || b.rescheduledTo) continue;
-    if (Date.now() < b.endMs || Date.now() > b.endMs + 60 * 60_000) continue;
-    const len = Math.round((b.endMs - b.startMs) / 60_000);
-    const slot = nextFreeSlot(len, new Date(), await calendarBusy().catch(() => []));
-    const moved = slot ? rescheduleBlock(day, b.id, slot, day, true) : null;
-    if (moved) {
-      const calErr = await syncCalendar(day);
-      if (calErr) log("reschedule calendar", calErr);
-    }
-    const sent = await notify({
-      key: `coach:missed:${b.id}`,
-      kind: "coach",
-      title: `Missed: ${b.title}`,
-      body: moved ? `${b.start}–${b.end} came and went. It's back at ${moved.start}–${moved.end}. Miss it again and it comes back again.` : `${b.start}–${b.end} came and went and today is full. Push it to tomorrow or drop it — your call, on Today.`,
-      push: { title: `Missed: ${b.title}`, body: moved ? `Back at ${moved.start}. Be there.` : "No room left today — push it to tomorrow or drop it." },
-      href: moved ? `/focus?block=${encodeURIComponent(moved.id)}` : "/calendar#owed",
-      priority: moved ? 2 : 3,
-      expiresAt: new Date(Date.now() + 6 * 3600_000).toISOString(),
-    });
-    if (sent) log("missed", b.id, moved ? `→ ${moved.start}` : "no slot");
   }
 
   // The morning push, once Autopilot's morning step has settled (or by 09:00 regardless).

@@ -125,58 +125,87 @@ type GEvent = {
   end?: { date?: string; dateTime?: string };
 };
 
+type CalendarPage<T> = { items?: T[]; nextPageToken?: string };
+type CalendarEntry = { id: string; summary?: string; summaryOverride?: string; backgroundColor?: string; selected?: boolean; primary?: boolean };
+
+// Do not interpret a failed or truncated event list as an empty calendar when planning. Other
+// readers (Today overview, assistant) can still show what is available.
+async function listCalendarPages<T>(q: URLSearchParams, read: (query: URLSearchParams) => Promise<CalendarPage<T>>, strict: boolean, requireFirstPage = false): Promise<T[]> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let token: string | undefined;
+  try {
+    do {
+      if (token) q.set("pageToken", token);
+      const page = await read(q);
+      if (!page || typeof page !== "object" || (page.items != null && !Array.isArray(page.items))) throw new Error("Invalid calendar page");
+      items.push(...(page.items ?? []));
+      token = page.nextPageToken;
+      if (token) {
+        if (seen.size >= 10 || seen.has(token)) throw new Error("Incomplete calendar pagination");
+        seen.add(token);
+      }
+    } while (token);
+  } catch (error) {
+    if (requireFirstPage && !token) throw error;
+    if (strict) throw new Error("A connected calendar could not be read completely.");
+  }
+  return items.filter(Boolean);
+}
+
 // Events from every calendar Lind has switched on in Google Calendar, for `days` days from today.
-export async function agenda(days = 2): Promise<{ tz: string; today: string; events: CalEvent[] }> {
+export async function agenda(days = 2, { strict = false }: { strict?: boolean } = {}): Promise<{ tz: string; today: string; events: CalEvent[] }> {
   const tz = await timeZone();
   const today = dayString(tz);
   const from = `${today}T00:00:00${offset(tz, new Date(`${today}T12:00:00Z`))}`;
   const last = addDays(today, days);
   const to = `${last}T00:00:00${offset(tz, new Date(`${last}T12:00:00Z`))}`;
-  if (!calendarConnected()) {
-    const events = icsEvents(Date.parse(from), Date.parse(to), tz).sort((a, b) => (a.allDay === b.allDay ? Date.parse(a.start) - Date.parse(b.start) : a.allDay ? -1 : 1));
-    return { tz, today, events };
-  }
-  const list = await gcal<{ items?: { id: string; summary?: string; summaryOverride?: string; backgroundColor?: string; selected?: boolean; primary?: boolean }[] }>(
-    "/users/me/calendarList?minAccessRole=reader",
+  const sort = (a: CalEvent, b: CalEvent) => (a.allDay === b.allDay ? Date.parse(a.start) - Date.parse(b.start) : a.allDay ? -1 : 1);
+  const cachedLinks = () => icsEvents(Date.parse(from), Date.parse(to), tz, { strict });
+  if (!calendarConnected()) return { tz, today, events: cachedLinks().sort(sort) };
+
+  const directory = await listCalendarPages<CalendarEntry>(
+    new URLSearchParams({ minAccessRole: "reader", maxResults: "250" }),
+    (q) => gcal<CalendarPage<CalendarEntry>>(`/users/me/calendarList?${q}`),
+    strict, true, // still surface connection errors when the first directory page cannot be read
   );
-  const cals = (list.items ?? []).filter((c) => c.selected || c.primary);
+  const cals = directory.filter((c) => c.selected || c.primary);
+  if (strict && !cals.length) throw new Error("No selected Google calendars could be verified.");
+  const query = () => new URLSearchParams({ timeMin: from, timeMax: to, singleEvents: "true", orderBy: "startTime", maxResults: "250", timeZone: tz });
   const all = await Promise.all(
     cals.map(async (c) => {
-      const q = new URLSearchParams({ timeMin: from, timeMax: to, singleEvents: "true", orderBy: "startTime", maxResults: "50", timeZone: tz });
-      const r = await gcal<{ items?: GEvent[] }>(`/calendars/${encodeURIComponent(c.id)}/events?${q}`).catch(() => ({ items: [] as GEvent[] }));
-      return (r.items ?? [])
-        .filter((e) => e.status !== "cancelled")
-        .map(
-          (e): CalEvent => ({
-            id: e.id,
-            title: e.summary ?? "(busy)",
-            start: e.start?.dateTime ?? e.start?.date ?? "",
-            end: e.end?.dateTime ?? e.end?.date ?? "",
-            allDay: !e.start?.dateTime,
-            location: e.location,
-            link: e.htmlLink,
-            calendar: c.primary ? "Personal" : (c.summaryOverride ?? c.summary ?? ""),
-            color: c.backgroundColor,
-            planned: !!e.extendedProperties?.private?.[PLAN_KEY],
-          }),
-        );
+      const events = await listCalendarPages<GEvent>(query(), (q) => gcal<CalendarPage<GEvent>>(`/calendars/${encodeURIComponent(c.id)}/events?${q}`), strict);
+      return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({
+        id: e.id,
+        title: e.summary ?? "(busy)",
+        start: e.start?.dateTime ?? e.start?.date ?? "",
+        end: e.end?.dateTime ?? e.end?.date ?? "",
+        allDay: !e.start?.dateTime,
+        location: e.location,
+        link: e.htmlLink,
+        calendar: c.primary ? "Personal" : (c.summaryOverride ?? c.summary ?? ""),
+        color: c.backgroundColor,
+        planned: !!e.extendedProperties?.private?.[PLAN_KEY],
+      }));
     }),
   );
-  // Extra Gmail accounts (v5.1): their primary calendar joins the day, labelled with the address.
+  // Extra Gmail accounts' primary calendars join the day, labelled with the address.
   const extra = await Promise.all(
     listAccounts()
       .filter((a) => a.provider === "google" && a.scopes?.some((x) => x.includes("calendar")))
       .map(async (a) => {
-        const q = new URLSearchParams({ timeMin: from, timeMax: to, singleEvents: "true", orderBy: "startTime", maxResults: "50", timeZone: tz });
-        const r = await fetch(`${API}/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${await googleToken(a)}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) })
-          .then((x) => (x.ok ? (x.json() as Promise<{ items?: GEvent[] }>) : { items: [] }))
-          .catch(() => ({ items: [] as GEvent[] }));
-        return (r.items ?? [])
-          .filter((e) => e.status !== "cancelled")
-          .map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, calendar: a.email }));
+        const events = await listCalendarPages<GEvent>(query(), async (q) => {
+          const res = await fetch(`${API}/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${await googleToken(a)}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          if (!res.ok) throw new Error("Calendar not available");
+          return (await res.json()) as CalendarPage<GEvent>;
+        }, strict);
+        return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, calendar: a.email }));
       }),
-  ).catch(() => [] as CalEvent[][]);
-  const events = [...all.flat(), ...extra.flat()].sort((a, b) => (a.allDay === b.allDay ? new Date(a.start).getTime() - new Date(b.start).getTime() : a.allDay ? -1 : 1));
+  );
+  const events = [...all.flat(), ...extra.flat(), ...(strict ? cachedLinks() : [])].sort(sort);
+  if (strict && events.some((e) => !(Date.parse(e.end) >= Date.parse(e.start)))) {
+    throw new Error("A connected calendar returned an event with missing or invalid times.");
+  }
   return { tz, today, events };
 }
 

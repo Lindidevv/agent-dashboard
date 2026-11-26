@@ -20,7 +20,7 @@ import { addDays, calendarConnected, type CalEvent } from "@/lib/calendar";
 import { owed } from "@/lib/accountability";
 import { activeBlocks, planStats, readPlan } from "@/lib/plan-store";
 import { freeSlots, today } from "@/lib/planner";
-import { listTodos } from "@/lib/todos";
+import { agendaTasks, listTodos } from "@/lib/todos";
 import { ticktickConnected } from "@/lib/ticktick";
 import { cn } from "@/lib/utils";
 import { page } from "@/lib/guard";
@@ -54,8 +54,9 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
   const schedule = t.events.filter((e) => !e.planned);
   const timed = schedule.filter((e) => !e.allDay);
   const next = timed.find((e) => new Date(e.end).getTime() > now);
-  const open = t.todos.overdue.length + t.todos.today.length;
-  const planned = t.events.filter((e) => e.planned && new Date(e.end).getTime() > now).length;
+  const tasks = agendaTasks(t.today, t.todos);
+  const open = tasks.length;
+  const missed = owed(t.today);
 
   // The authoritative plan store. Planned vs free time and what can't fit are read from it, not from
   // the calendar mirror.
@@ -65,6 +66,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
   const freeMin = freeSlots(t).reduce((sum, s) => sum + (s.end - s.start), 0);
   const nowClock = new Intl.DateTimeFormat("en-GB", { timeZone: t.tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const ahead = blocks.filter((x) => (x.status === "planned" || x.status === "running") && x.end > nowClock).sort((a, z) => a.start.localeCompare(z.start));
+  const planned = ahead.length;
   const leftMin = ahead.reduce((sum, b) => sum + Math.max(0, minutes(b.end) - minutes(b.start)), 0);
   let capacity = freeMin;
   const overflow: string[] = [];
@@ -101,11 +103,6 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
         <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />
       </SectionHero>
 
-      {/* Strict blocks (v5.4): skipped blocks wait here for a decision. */}
-      <div className="mb-6 empty:hidden">
-        <OwedGate owed={owed(t.today)} today={t.today} />
-      </div>
-
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
       <SayIt />
@@ -113,7 +110,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
 
       <DayBoard initial={board()} />
       <div className="mt-3">
-        <PushTomorrow tasks={[...t.todos.overdue.map((x) => ({ id: x.id, title: x.title, overdue: true })), ...t.todos.today.map((x) => ({ id: x.id, title: x.title, overdue: false }))]} tomorrow={addDays(t.today, 1)} />
+        <PushTomorrow tasks={tasks.map((x) => ({ id: x.id, title: x.title, overdue: t.todos.overdue.includes(x) }))} tomorrow={addDays(t.today, 1)} />
       </div>
 
       <div id="plan" className="mt-6 scroll-mt-20">
@@ -160,6 +157,16 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
         initial={{ day: t.today, chat: readChat(t.today), briefs: { morning: readBrief(t.today, "morning"), midday: readBrief(t.today, "midday"), evening: readBrief(t.today, "evening") }, pending: briefPending() }}
       />
 
+
+      {missed.length > 0 && (
+        <details id="owed" className="mt-8 scroll-mt-20">
+          <summary className="cursor-pointer rounded-lg px-1 py-2 text-sm text-muted hover:text-text">
+            Review missed blocks ({missed.length})
+          </summary>
+          <p className="my-2 px-1 text-sm text-muted">These blocks stay in history unless you reschedule them.</p>
+          <OwedGate owed={missed} today={t.today} />
+        </details>
+      )}
 
       {/* Every task, with edit, schedule and later days — folded away; the board above is the daily view. */}
       <details className="group mt-8">

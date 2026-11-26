@@ -6,7 +6,8 @@ import { zonedMs } from "./coach";
 import { tryFileLease } from "./async-file-lease";
 import { activeBlocks, readPlan } from "./plan-store";
 import { acknowledgeTaskDeletion, deletedTaskLinks, applyTaskSync, importTickTick, listTodos, type Todo } from "./todos";
-import { TickTickRateLimitError, completeTask, deleteTask, getTask, putTask, syncTasks, ticktickConnected, type RawTask } from "./ticktick";
+import { TickTickRateLimitError, completeTask, deleteTask, getTask, projects, putTask, syncTasks, ticktickConnected, type RawTask } from "./ticktick";
+import { settleTaskSessions } from "./todo-actions";
 import { dataDir, userTz } from "./tenant";
 
 // Tasks are durable work, calendar blocks are reservations of time. Only explicit task completion
@@ -92,7 +93,7 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
     if (!connected) { state.at = new Date().toISOString(); save(state); return { connected: false, errors: state.errors }; }
     const all = listTodos();
     const recovery = await syncTasks([...new Set(all.flatMap((t) => t.ticktick ? [t.ticktick.projectId] : []))]);
-    const inbox = all.find((t) => t.ticktick?.projectId.startsWith("inbox"))?.ticktick?.projectId ?? recovery.find((r) => r.projectId.startsWith("inbox"))?.projectId ?? "inbox";
+    const inbox = all.find((t) => t.ticktick?.projectId.startsWith("inbox"))?.ticktick?.projectId ?? recovery.find((r) => r.projectId.startsWith("inbox"))?.projectId ?? (await projects()).find((p) => p.id.startsWith("inbox"))?.id ?? "inbox";
     for (const deleted of deletedTaskLinks()) {
       if (listTodos().some((t) => t.id === deleted.taskId)) continue;
       try {
@@ -166,6 +167,7 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
         }
         if (pull("steps")) patch.subtasks = merged.steps.map((s, i) => ({ ...s, id: t.subtasks[i]?.id ?? `tt-${r!.id}-${i}` }));
         const applied = applyTaskSync(t.id, t.updatedAt, { id: r.id, projectId: r.projectId }, Object.keys(patch).length ? patch : undefined);
+        if (applied && patch.done) settleTaskSessions(t.id);
         state.tasks[t.id] = { local: applied ? localFields(listTodos().find((x) => x.id === t.id)!) : merged, remote: remoteFields(r), projectId: r.projectId, remoteId: r.id, schedule, details };
         save(state);
       } catch (e) {

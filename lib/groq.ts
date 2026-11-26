@@ -8,28 +8,26 @@ import { apiKey } from "./user-keys";
 // https://console.groq.com/docs/speech-to-text — OpenAI-compatible endpoints.
 
 export type Transcription = { text: string; language: string; segments: TranscriptSegment[] };
+type TranscriptionOptions = { prompt?: string; accurate?: boolean; signal?: AbortSignal };
 
-// Whisper invents text over silence and noise ("Thank you for watching", "Subtitles by…"). With
-// verbose_json each segment says how sure it is; a segment that's probably not speech AND low-
-// confidence, or a known silence phrase, is dropped (v5.4: the random tasks Lind kept getting).
+// Whisper sometimes supplies video outros even with reassuring confidence scores. Don't mistake
+// ordinary short phrases ("thank you", "bye") for those templates when the audio supports them.
 type Segment = { text?: string; start?: number; end?: number; no_speech_prob?: number; avg_logprob?: number; compression_ratio?: number };
-const PHANTOM = /^(thank you( (so much|very much))?( for watching)?|thanks for watching|subtitles? (by|from)|please subscribe|like and subscribe|you|bye|\.+|mm+|hmm+|music)[.!\s]*$/i;
+const OUTRO = /^(thank you( (so much|very much))? for watching|thanks for watching|subtitles? (by|from)( .*)?|please subscribe|like and subscribe)[.!\s]*$/i;
 const keep = (s: Segment) => {
-  const t = String(s.text ?? "").trim();
-  if (!t || PHANTOM.test(t)) return false;
+  const t = typeof s?.text === "string" ? s.text.trim() : "";
+  if (!t || OUTRO.test(t) || !/[\p{L}\p{N}]/u.test(t)) return false;
   if ((s.no_speech_prob ?? 0) > 0.6 && (s.avg_logprob ?? 0) < -0.7) return false;
   if ((s.avg_logprob ?? 0) < -1.2 || (s.compression_ratio ?? 0) > 2.6) return false;
   return true;
 };
 
 export function keepSegments(segments: Segment[] | undefined, text: string): string {
-  if (!Array.isArray(segments) || !segments.length) return text.trim();
-  return segments
-    .filter(keep)
-    .map((s) => String(s.text).trim())
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
+  if (!Array.isArray(segments) || !segments.length) {
+    const trimmed = text.trim();
+    return OUTRO.test(trimmed) ? "" : trimmed;
+  }
+  return segments.filter(keep).map((s) => String(s.text).trim()).join(" ").replace(/\s+/g, " ").trim();
 }
 
 // The same segments Whisper kept, with their cue times — what the video transcript nodes use.
@@ -45,65 +43,113 @@ export function timedSegments(segments: Segment[] | undefined): TranscriptSegmen
     .filter((s) => s.text);
 }
 
-// opts.prompt: words to spell right (goal and task names, people) — Whisper takes ≤224 tokens.
-// opts.accurate: whisper-large-v3 instead of the pruned turbo, for "Say it" where a wrong word makes a wrong task.
-export async function transcribeDetailed(audio: Blob, filename: string, opts: { prompt?: string; accurate?: boolean } = {}): Promise<Transcription> {
-  // Users without a Groq key: OpenAI's Whisper if they have it, else Gemini listens.
-  const groq = apiKey("GROQ_API_KEY");
-  const openai = groq ? "" : apiKey("OPENAI_API_KEY");
-  if (!groq && !openai) return geminiTranscribe(audio, opts.prompt);
-  const url = groq ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
-  const model = groq ? (opts.accurate ? "whisper-large-v3" : "whisper-large-v3-turbo") : "whisper-1";
-  // Language is left on auto-detect so Albanian and English both transcribe as spoken (Whisper
-  // translates nothing on this endpoint). One retry covers a dropped connection or a cold model.
-  let last = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, 400));
-    const form = new FormData();
-    form.append("file", audio, filename);
-    form.append("model", model);
-    form.append("response_format", "verbose_json");
-    form.append("temperature", "0");
-    if (opts.prompt) form.append("prompt", opts.prompt.slice(0, 600));
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${groq || openai}` },
-      body: form,
-      signal: AbortSignal.timeout(opts.accurate ? 120_000 : 30_000), // a long dictation takes a while on large-v3
-    }).catch(() => null);
-    const body = (await res?.json().catch(() => null)) as { text?: string; language?: string; segments?: Segment[]; error?: { message?: string } } | null;
-    if (res?.ok) return { text: keepSegments(body?.segments, body?.text ?? ""), language: body?.language ?? "", segments: timedSegments(body?.segments) };
-    last = `Whisper: ${body?.error?.message ?? res?.status ?? "unreachable"}`;
-    if (res && res.status < 500 && res.status !== 429) break; // a real request error won't fix itself
-  }
-  throw new Error(last);
+export class TranscriptionUnavailable extends Error {
+  constructor(readonly status: 408 | 502 | 503 | 504, message: string) { super(message); }
 }
 
-// https://ai.google.dev/gemini-api/docs/audio — inline audio up to ~20 MB, plenty for a dictation.
-async function geminiTranscribe(audio: Blob, prompt?: string): Promise<Transcription> {
-  const key = apiKey("GEMINI_API_KEY");
-  if (!key) throw new Error("No speech-to-text key yet: add a Gemini or Groq key in Settings → AI keys");
+type SpeechProvider = { name: "groq" | "openai" | "gemini"; key: string };
+class SpeechFailure extends Error {
+  constructor(readonly kind: "retryable" | "permanent" | "invalid", readonly timedOut = false) { super(kind); }
+}
+const GEMINI_INLINE_BYTES = 14_000_000; // Base64 expansion must fit inside the provider's inline request limit.
+const FORMATS: Record<string, string> = {
+  webm: "audio/webm", mp4: "audio/m4a", m4a: "audio/m4a", wav: "audio/wav",
+  mp3: "audio/mp3", mpeg: "audio/mpeg", mpga: "audio/mpeg", ogg: "audio/ogg", flac: "audio/flac",
+};
+
+function failure(status: number): SpeechFailure {
+  const transient = status === 408 || status === 429 || status >= 500;
+  return new SpeechFailure(transient ? "retryable" : "permanent", status === 408 || status === 504);
+}
+
+async function whisper(
+  provider: SpeechProvider, audio: Blob, filename: string,
+  opts: TranscriptionOptions, signal: AbortSignal,
+): Promise<Transcription> {
+  const groq = provider.name === "groq";
+  const url = groq ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
+  const model = groq ? (opts.accurate ? "whisper-large-v3" : "whisper-large-v3-turbo") : "whisper-1";
+  const form = new FormData();
+  form.append("file", audio, filename);
+  form.append("model", model);
+  form.append("response_format", "verbose_json");
+  form.append("temperature", "0");
+  if (opts.prompt) form.append("prompt", opts.prompt.slice(0, 600));
+  const res = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${provider.key}` }, body: form, signal });
+  if (!res.ok) throw failure(res.status);
+  const body = (await res.json().catch(() => null)) as { text?: unknown; language?: unknown; segments?: Segment[] } | null;
+  if (typeof body?.text !== "string") throw new SpeechFailure("invalid");
+  return { text: keepSegments(body.segments, body.text), language: typeof body.language === "string" ? body.language : "", segments: timedSegments(body.segments) };
+}
+
+async function geminiTranscribe(
+  provider: SpeechProvider, audio: Blob, mime: string, prompt: string | undefined, signal: AbortSignal,
+): Promise<Transcription> {
   const model = process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
   const data = Buffer.from(await audio.arrayBuffer()).toString("base64");
-  const ask = `Transcribe this recording word for word in the language spoken. Don't translate, summarise or add anything; leave out silence and noise.${prompt ? ` Words that may appear: ${prompt.slice(0, 600)}` : ""}\nReturn JSON: {"text": string, "language": string (ISO 639-1)}.`;
+  const ask = `Transcribe this recording word for word in the language spoken. Don't translate, summarise or add anything; leave out silence and noise. If there is no speech return an empty text string.${prompt ? ` Words that may appear: ${prompt.slice(0, 600)}` : ""}\nReturn JSON: {"text": string, "language": string (ISO 639-1)}.`;
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
-    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    headers: { "x-goog-api-key": provider.key, "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: ask }, { inline_data: { mime_type: audio.type || "audio/webm", data } }] }],
+      contents: [{ parts: [{ text: ask }, { inline_data: { mime_type: mime, data } }] }],
       generationConfig: { responseMimeType: "application/json", temperature: 0 },
     }),
-    signal: AbortSignal.timeout(120_000),
-  }).catch(() => null);
-  const body = (await res?.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; error?: { message?: string } } | null;
-  if (!res?.ok) throw new Error(`Gemini speech: ${body?.error?.message ?? res?.status ?? "unreachable"}`);
-  try {
-    const out = JSON.parse(body?.candidates?.[0]?.content?.parts?.map((x) => x.text ?? "").join("") ?? "{}") as { text?: string; language?: string };
-    const text = keepSegments(undefined, String(out.text ?? ""));
-    return { text: PHANTOM.test(text) ? "" : text, language: String(out.language ?? ""), segments: [] };
-  } catch {
-    throw new Error("Gemini speech returned malformed JSON");
+    signal,
+  });
+  if (!res.ok) throw failure(res.status);
+  const payload = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
+  const text = payload?.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+  const out = (() => { try { return JSON.parse(text) as { text?: unknown; language?: unknown }; } catch { return null; } })();
+  if (typeof out?.text !== "string") throw new SpeechFailure("invalid");
+  return { text: keepSegments(undefined, out.text), language: typeof out.language === "string" ? out.language : "", segments: [] };
+}
+
+const cancelled = () => new TranscriptionUnavailable(408, "The transcription was interrupted. Try the recording again.");
+
+// Pick configured providers per tenant, and time-box a request rather than repeatedly waiting on
+// a failing default. Personal vocabulary goes only to the primary provider; backups receive audio alone.
+export async function transcribeDetailed(audio: Blob, filename: string, opts: TranscriptionOptions = {}): Promise<Transcription> {
+  if (opts.signal?.aborted) throw cancelled();
+  const extension = filename.split(".").pop()?.toLowerCase() ?? "";
+  const geminiMime = FORMATS[extension];
+  const providers: SpeechProvider[] = [
+    { name: "groq", key: apiKey("GROQ_API_KEY") },
+    { name: "openai", key: apiKey("OPENAI_API_KEY") },
+    { name: "gemini", key: audio.size <= GEMINI_INLINE_BYTES && geminiMime ? apiKey("GEMINI_API_KEY") : "" },
+  ];
+  const configured = providers.filter((p) => p.key);
+  const active = process.env.TRANSCRIPTION_FALLBACK_PROVIDERS === "1" ? configured : configured.slice(0, 1);
+  if (!active.length) throw new TranscriptionUnavailable(503,
+    apiKey("GEMINI_API_KEY")
+      ? "This recording cannot use the configured speech provider. Try a shorter recording or connect Groq or OpenAI."
+      : "Transcription is not configured. Add a speech provider in Settings → AI keys.");
+  const deadline = Date.now() + (opts.accurate ? 85_000 : 28_000);
+  const candidates = active.length === 1 ? [active[0], active[0]] : active;
+  const failures: SpeechFailure[] = [];
+  for (const [i, provider] of candidates.entries()) {
+    if (opts.signal?.aborted) throw cancelled();
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const timeout = AbortSignal.timeout(Math.max(1, Math.floor(remaining / (candidates.length - i))));
+    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    const providerOpts = provider === candidates[0] ? opts : { ...opts, prompt: undefined };
+    try {
+      return await (provider.name === "gemini"
+        ? geminiTranscribe(provider, audio, geminiMime!, providerOpts.prompt, signal)
+        : whisper(provider, audio, filename, providerOpts, signal));
+    } catch (e) {
+      if (opts.signal?.aborted) throw cancelled();
+      const err = e instanceof SpeechFailure ? e : new SpeechFailure("retryable", timeout.aborted);
+      failures.push(err);
+      // With only one configured provider, repeating an invalid request or malformed payload is pointless.
+      if (active.length === 1 && err.kind !== "retryable") break;
+      if (active.length === 1 && i < candidates.length - 1) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
   }
+  if (failures.some((item) => item.timedOut)) throw new TranscriptionUnavailable(504, "Transcription took too long. Try the recording again.");
+  if (failures.some((item) => item.kind === "retryable")) throw new TranscriptionUnavailable(503, "Transcription is temporarily unavailable. Try the recording again.");
+  throw new TranscriptionUnavailable(502, "No speech provider could process this recording. Try again or record a shorter note.");
 }
 
 export async function transcribe(audio: Blob, filename: string): Promise<string> {

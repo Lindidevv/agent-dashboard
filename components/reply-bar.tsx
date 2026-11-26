@@ -1,11 +1,11 @@
 "use client";
 
-import { LoaderCircle, Mic, SendHorizontal, Square } from "lucide-react";
+import { LoaderCircle, Mic, RotateCcw, SendHorizontal, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import type { AgentKey } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 import { SkillChips, SkillMenu, useSkillPicker, type SkillInfo } from "./skill-picker";
-import { audioFilename, useRecorder } from "./use-recorder";
+import { useDictation } from "./transcribe-audio";
 
 // Chat composer pinned above the phone tab bar (beside the sidebar on desktop). The mic transcribes
 // into the box so Lind can check the words before sending. With an `agent`, "/" opens that agent's
@@ -27,21 +27,14 @@ export function ReplyBar({
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useSkillPicker(agent, box);
 
-  const mic = useRecorder(async (audio) => {
-    setBusy(true);
-    setNotice("Transcribing…");
-    const form = new FormData();
-    form.set("audio", audio, audioFilename(audio));
-    const res = await fetch("/api/transcribe", { method: "POST", body: form }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    setBusy(false);
-    if (!res?.ok) return setNotice(body?.error ?? "Couldn't transcribe — try again or type it.");
+  const voice = useDictation((words) => {
     setNotice("");
-    setText((t) => [t, body?.text].filter(Boolean).join(" "));
-  });
+    setText((value) => [value.trimEnd(), words].filter(Boolean).join(" "));
+  }, { disabled: disabled || busy, mode: "reply", readyText: "Transcript added to your message." });
+  const { mic } = voice;
 
   async function send() {
-    if (!text.trim() && !picker.chips.length) return;
+    if (disabled || busy || voice.isBusy() || (!text.trim() && !picker.chips.length)) return;
     setBusy(true);
     setNotice("");
     try {
@@ -66,17 +59,23 @@ export function ReplyBar({
     <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 px-3 pb-2 lg:bottom-0 lg:left-[248px] lg:px-8 lg:pb-5">
       <div className="relative mx-auto max-w-3xl">
         <SkillMenu picker={picker} onPick={apply} id="reply-skills" />
-        {(notice || mic.error) && (
+        <p role="status" className="sr-only">{voice.status}</p>
+        {(notice || voice.error || voice.transcribing) && (
           <p className="mb-1.5 px-3 text-xs text-muted" aria-live="polite">
-            {mic.error || notice}
+            {voice.transcribing ? "Transcribing…" : voice.error || notice}
           </p>
+        )}
+        {voice.hasRetry && (
+          <button type="button" onClick={voice.retry} disabled={disabled || busy || voice.busy} className="mb-1.5 flex min-h-9 items-center gap-1.5 px-3 text-xs text-muted disabled:opacity-50">
+            <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" /> Retry transcription
+          </button>
         )}
         <div className="reply-panel panel rounded-[26px] bg-bg-raised/[0.97] p-1.5 shadow-[0_-12px_32px_-12px_rgb(0_0_0/0.9)] transition-[border-color,box-shadow] duration-200">
           <SkillChips picker={picker} />
           <div className="flex items-end gap-1.5">
             <button
-              onClick={mic.toggle}
-              disabled={disabled || (busy && !mic.recording)}
+              onClick={voice.toggle}
+              disabled={disabled || busy || mic.starting || voice.transcribing}
               aria-label={mic.recording ? "Stop recording" : "Dictate"}
               className={cn(
                 "grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors disabled:opacity-40",
@@ -110,7 +109,7 @@ export function ReplyBar({
             />
             <button
               onClick={send}
-              disabled={disabled || busy || mic.recording || (!text.trim() && !picker.chips.length)}
+              disabled={disabled || busy || voice.busy || (!text.trim() && !picker.chips.length)}
               aria-label="Send"
               className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-text text-bg transition-opacity disabled:opacity-20"
             >

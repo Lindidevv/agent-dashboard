@@ -87,7 +87,7 @@ export function TodayPlan({
         </Panel>
       ) : (
         <Panel className="overflow-hidden">
-          {error && <p className="border-b border-line px-4 py-2 text-xs text-bad">{error}</p>}
+          {error && <p role="status" className="border-b border-line px-4 py-2 text-xs text-bad">{error}</p>}
           <ol>
             {blocks.map((b) => (
               <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-3 py-2.5 last:border-0">
@@ -113,7 +113,7 @@ export function TodayPlan({
                     {b.taskId && (
                       <>
                         <span className="text-faint">·</span>
-                        <span className="text-muted">{completedTaskIds.includes(b.taskId) ? "task complete" : "task open · separate completion"}</span>
+                        <span className="text-muted">{completedTaskIds.includes(b.taskId) ? "Task complete" : "Linked task"}</span>
                       </>
                     )}
                   </span>
@@ -129,20 +129,20 @@ export function TodayPlan({
                       <Play className="h-4 w-4" />
                     </Control>
                   )}
-                  {b.status !== "done" && (
-                    <Control label="Finish time block" onClick={() => act(b.id, "done")} busy={busy === `${b.id}:done`} className="hover:text-ok">
+                  {b.taskId && !completedTaskIds.includes(b.taskId) && (
+                    <button type="button" disabled={!!busy} onClick={() => act(b.id, "done", true)} className="min-h-11 rounded-lg px-3 text-sm font-medium text-ok hover:bg-white/5 disabled:opacity-50">Complete task</button>
+                  )}
+                  {b.status !== "done" && (!b.taskId || b.status === "running") && (
+                    <Control label={b.taskId ? "End session, keep task open" : "Finish time block"} onClick={() => act(b.id, "done")} busy={busy === `${b.id}:done`} className="hover:text-ok">
                       <Check className="h-4 w-4" />
                     </Control>
-                  )}
-                  {b.taskId && !completedTaskIds.includes(b.taskId) && (
-                    <button type="button" disabled={!!busy} onClick={() => act(b.id, "done", true)} className="rounded-lg px-2 py-2 text-xs text-ok hover:bg-white/5 disabled:opacity-50">Complete task</button>
                   )}
                   {b.status !== "blocked" && b.status !== "done" && (
                     <Control label="Blocked" onClick={() => act(b.id, "blocked")} busy={busy === `${b.id}:blocked`} className="hover:text-bad">
                       <Ban className="h-4 w-4" />
                     </Control>
                   )}
-                  {b.status === "done" || b.status === "blocked" || b.status === "running" ? (
+                  {b.taskId && completedTaskIds.includes(b.taskId) ? null : b.status === "done" || b.status === "blocked" || b.status === "running" ? (
                     <Control label="Reopen" onClick={() => act(b.id, "planned")} busy={busy === `${b.id}:planned`}>
                       <RotateCcw className="h-4 w-4" />
                     </Control>

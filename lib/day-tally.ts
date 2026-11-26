@@ -2,7 +2,7 @@ import { mirror } from "./accountability";
 import { coachTz, zonedMs } from "./coach";
 import { habitsFor } from "./habits";
 import { readPlan } from "./plan-store";
-import { listTodos, todosFor } from "./todos";
+import { agendaTasks, listTodos, todosFor } from "./todos";
 import type { DayVerdict } from "./verdict";
 
 // The day as a count (v5.4, Lind: "track the things I did today and how many I completed, not
@@ -21,7 +21,7 @@ export function tally(day: string, nowMs = Date.now(), tz = coachTz()): Tally {
   for (const h of habitsFor(day)) items.push({ key: `h:${h.habit.id}`, kind: "habit", title: h.habit.title, done: h.done, missed: false });
   const t = todosFor(day, listTodos());
   const taskIds = new Set<string>();
-  for (const x of [...t.overdue, ...t.today, ...t.done]) {
+  for (const x of [...agendaTasks(day, t), ...t.done]) {
     taskIds.add(x.id);
     items.push({ key: `t:${x.id}`, kind: "task", title: x.title, done: x.done, missed: false });
   }

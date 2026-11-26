@@ -6,7 +6,7 @@ import { clockNow, coachNow, coachTz, dayProgress } from "./coach";
 import { withLock } from "./file-lock";
 import { activeBlocks, readPlan, restorePlan, savePlanIf, type DayPlan, type StoredBlock } from "./plan-store";
 import { planDay, writePlanNote } from "./planner";
-import { setTodoDays, todosFor } from "./todos";
+import { agendaTasks, setTodoDays, todosFor } from "./todos";
 import { dataDir } from "./tenant";
 
 // Autopilot (v5.1, Lind's pick: fully automatic + undo). The runner does three things every day:
@@ -102,11 +102,12 @@ export async function runMorning(): Promise<StepLog> {
   if (existing.length) return logged(day, "morning", { at, summary: `You'd already planned ${existing.length} blocks — I left them as they are.`, skipped: "planned" });
   const t = todosFor(day);
   const plan = await planDay("Autopilot morning plan: plan the whole day.", { useSol: true });
+  if (plan.day !== day) return logged(day, "morning", { at, summary: "The planner saved no changes because the date changed.", skipped: "day-changed" });
   if (!plan.blocks.length) return logged(day, "morning", { at, summary: plan.summary || "Nothing to plan.", error: "no blocks", failed: true, model: plan.model });
   // Lind may have planned while Sol was thinking: then his plan wins.
   const r = await apply(day, (current) => (activeBlocks(current).length ? null : plan.blocks), plan.summary, "Planned by Autopilot (morning)");
   if (!r) return logged(day, "morning", { at, summary: "You made a plan while I was working on one — I kept yours.", skipped: "planned" });
-  return logged(day, "morning", { at, summary: plan.summary || `${r.blocks.length} blocks for ${t.today.length + t.overdue.length} tasks.`, blocks: r.blocks.length, model: plan.model, error: r.calendarError, calendarPending: !!r.calendarError });
+  return logged(day, "morning", { at, summary: plan.summary || `${r.blocks.length} blocks for ${agendaTasks(day, t).length} tasks.`, blocks: r.blocks.length, model: plan.model, error: r.calendarError, calendarPending: !!r.calendarError });
 }
 
 export async function runMidday(): Promise<StepLog> {
@@ -121,7 +122,8 @@ export async function runMidday(): Promise<StepLog> {
   const protect = (b: StoredBlock) => b.status === "done" || b.status === "running" || (b.status !== "planned" && b.end <= now);
   const keep = blocks.filter(protect).map(asPlanBlock);
   const note = `Autopilot midday re-plan. ${p.percent}% of today's work is done (aim ~${p.expected}%), ${p.workLeftMin} minutes of task work left and ${p.freeMin} free minutes before the day ends.${p.overloadMin ? " It doesn't all fit: keep the most important, leave the rest out and say what was left out." : ""} Plan only from now on.`;
-  const plan = await planDay(note, { useSol: true, keep });
+  const plan = await planDay(note, { useSol: true, keep, skipMissedToday: true });
+  if (plan.day !== day) return logged(day, "midday", { at, summary: "The planner saved no changes because the date changed.", skipped: "day-changed" });
   const fresh = plan.blocks.filter((b) => !keep.some((k) => k.blockId === b.blockId));
   if (!fresh.length) return logged(day, "midday", { at, summary: plan.summary || "No free time left to re-plan.", error: "no blocks", failed: true, model: plan.model });
   // Against the plan as it is now: anything started, finished or added by hand since stays, and new
@@ -146,9 +148,12 @@ export function runEvening(): StepLog {
   const day = coachNow().day;
   const at = new Date().toISOString();
   const t = todosFor(day);
-  const open = [...t.overdue, ...t.today];
-  if (!open.length) return logged(day, "evening", { at, summary: t.done.length ? `All ${t.done.length} tasks done today.` : "No open tasks.", moved: 0, left: 0 });
-  return logged(day, "evening", { at, summary: `${open.length} task${open.length > 1 ? "s" : ""} still open: ${open.slice(0, 3).map((x) => x.title).join(", ")}${open.length > 3 ? "…" : ""}. They stay on your list until you push them.`, moved: 0, left: open.length });
+  const open = agendaTasks(day, t);
+  const backlog = t.overdue.filter((x) => !open.includes(x)).length;
+  const summary = open.length
+    ? `${open.length} from today still open: ${open.slice(0, 3).map((x) => x.title).join(", ")}${open.length > 3 ? "…" : ""}.`
+    : t.done.length ? `All ${t.done.length} done today.` : "No tasks left for today.";
+  return logged(day, "evening", { at, summary: summary + (backlog > 0 ? ` ${backlog} still in All tasks.` : ""), moved: 0, left: open.length + Math.max(0, backlog) });
 }
 
 function logged(day: string, step: Step, log: StepLog): StepLog {

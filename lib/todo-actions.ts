@@ -21,13 +21,38 @@ export async function completeInTickTick(todo: Todo): Promise<string | undefined
   }
 }
 
-export async function finishTodo(id: string, done = true): Promise<{ todo: Todo | null; warning?: string }> {
+// Local-only so a TickTick completion pulled by the sync loop can use the same path.
+export function settleTaskSessions(id: string, session?: { day: string; id: string }) {
+  // Close only sessions that actually started, before waiting for the remote provider.
+  const today = coachNow().day;
+  for (const day of new Set([today, ...(session ? [session.day] : [])])) {
+    for (const b of readPlan(day)?.blocks ?? []) {
+      const selected = session?.day === day && session.id === b.id;
+      if (b.taskId === id && b.startedAt && (b.status === "running" || (selected && open(b)))) {
+        setBlockStatus(day, b.id, "done");
+      }
+    }
+  }
+}
+
+export async function finishTodo(id: string, done = true, session?: { day: string; id: string }): Promise<{ todo: Todo | null; warning?: string }> {
   const before = listTodos().find((t) => t.id === id);
   const todo = updateTodo(id, { done });
   if (!todo || !done) return { todo };
-  // Completing work does not claim that unworked calendar sessions were spent on it.
+  settleTaskSessions(id, session);
   if (before?.done && !todo.ticktick?.pending) return { todo };
   return { todo, warning: await completeInTickTick(todo) };
+}
+
+// Complete the deliverable from the calendar without inventing a worked session.
+export async function finishLinkedBlock(day: string, blockId: string) {
+  const plan = readPlan(day);
+  const block = plan?.blocks.find((b) => b.id === blockId);
+  if (!plan || !block || block.status === "moved" || block.status === "dropped") return null;
+  if (!block.taskId) return { plan: setBlockStatus(day, blockId, "done"), warning: undefined };
+  const { todo, warning } = await finishTodo(block.taskId, true, { day, id: blockId });
+  if (!todo) return null;
+  return { plan: readPlan(day) ?? plan, warning };
 }
 
 // A task deferred to a later day: its open blocks today move to tomorrow with it.
@@ -47,6 +72,7 @@ export async function scheduleTodo(id: string, opts: { start?: string; length?: 
   // Once per task per day: a second tap (or a second device) gets the block that's already there.
   const already = activeBlocks(readPlan(day)).find((b) => b.taskId === id && open(b));
   if (already) {
+    if (todo.day !== day) updateTodo(id, { day });
     const calendar = await mirrorBlock(day, { ...already, blockId: already.id }).catch(() => false);
     return { block: already, existing: true, calendar };
   }
@@ -68,6 +94,7 @@ export async function scheduleTodo(id: string, opts: { start?: string; length?: 
   if (!start) return { error: `No ${length}-minute gap left today — move something, or shorten it.` };
   start = toHHMM(Math.ceil(toMin(start) / 5) * 5);
   const block = addBlock(day, { start, length, title: todo.title, goalId: todo.goalId, taskId: todo.id, kind: "task" });
+  if (todo.day !== day) updateTodo(id, { day });
   const calendar = await mirrorBlock(day, { blockId: block.id, start: block.start, end: block.end, title: block.title, kind: "task", taskId: todo.id, goalId: todo.goalId }).catch(() => false);
   return { block, calendar };
 }
