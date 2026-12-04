@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { coachNow } from "@/lib/coach";
 import { readGoals } from "@/lib/goals";
-import { applySay, cleanItems, parseSay, SAY_MAX, undoSay, type Undo } from "@/lib/say";
+import { applySay, cleanItems, parseSay, SAY_MAX, touchesDay, undoSay, type Undo } from "@/lib/say";
 import { guarded } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,10 @@ async function POST_(request: Request) {
     if (Array.isArray(body?.items)) {
       const items = cleanItems(body.items, coachNow().day, new Set(readGoals().filter((g) => !g.done).map((g) => g.id)));
       if (!items.length) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
-      return NextResponse.json({ results: await applySay(items) });
+      const results = await applySay(items);
+      // Anything for today: the page then asks /api/plan/fit to fit the day around it.
+      const refit = touchesDay(items.filter((_, i) => !results[i]?.error), coachNow().day);
+      return NextResponse.json({ results, refit });
     }
     const text = String(body?.text ?? "").trim().slice(0, SAY_MAX);
     if (!text) return NextResponse.json({ error: "Say or type what to add." }, { status: 400 });

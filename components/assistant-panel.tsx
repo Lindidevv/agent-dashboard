@@ -136,7 +136,7 @@ export function AssistantPanel({ initial, slotNow }: { initial: State; slotNow: 
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-medium">Day assistant</span>
-            <span className="block truncate font-mono text-[10.5px] text-faint">plans with gpt-6.1-sol · chats on a fast model · knows your tasks, plan, calendar and goals</span>
+            <span className="block truncate font-mono text-[10.5px] text-faint">plans with Sol (gpt-6.2) · chats on a fast model · knows your tasks, plan, calendar and goals</span>
           </span>
           <button onClick={askSol} disabled={s.pending} className="flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-line-hi px-3 text-[13px] text-muted hover:bg-white/5 hover:text-text disabled:opacity-60">
             {s.pending ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-hermes" />} {s.pending ? "Sol is thinking…" : "Ask Sol"}

@@ -5,6 +5,7 @@ import { readGoals, writeGoals, type GoalHorizon } from "./goals";
 import { archiveHabit, listHabits, saveHabit } from "./habits";
 import { askJSON } from "./ask";
 import { addEntry } from "./journal";
+import { solJSON } from "./sol";
 import { activeBlocks, addBlock, readPlan, removeBlock } from "./plan-store";
 import { addTodo, listTodos, removeTodo } from "./todos";
 
@@ -19,9 +20,13 @@ import { addTodo, listTodos, removeTodo } from "./todos";
 // v5.5 (Lind: "I dictate for 2-3 minutes and it says no tasks were said"): dictating is how he thinks,
 // so spoken plans count; all he says about one job is one item, with the rest kept as its notes and
 // steps; an empty model answer is a failure, not "nothing said"; the page never throws his words away.
+// v6 (2026-12-04, Lind: "plan my day better from what I say, by Sol 6.2"): Sol sorts what he said first
+// (the Groq → Gemini → Nemotron ladder only when Sol can't answer); every task carries a time estimate
+// (his own words when he gave one, else Sol's, marked as a guess); a time he names is checked against
+// his calendar and pinned blocks; and saving anything for today re-fits the day (lib/autopilot fitDay).
 
 export type SayItem =
-  | { kind: "task"; title: string; day: string; estimateMin?: number; priority?: 0 | 1 | 2 | 3; due?: string; goalId?: string; notes?: string; steps?: string[] }
+  | { kind: "task"; title: string; day: string; estimateMin?: number; estimateSaid?: boolean; priority?: 0 | 1 | 2 | 3; due?: string; goalId?: string; notes?: string; steps?: string[] }
   | { kind: "block"; title: string; day: string; start?: string; length: number; goalId?: string; notes?: string; steps?: string[] }
   | { kind: "event"; title: string; date: string; start?: string; end?: string; notes?: string }
   | { kind: "goal"; title: string; horizon: GoalHorizon; next: string; why: string; due?: string; weeklyMin?: number; notes?: string }
@@ -30,7 +35,7 @@ export type SayItem =
 export type SayDraft = { item: SayItem; quote: string; dupOf?: { id: string; title: string }; vague?: boolean; unsure?: boolean };
 export type Undo = { kind: SayItem["kind"]; id: string; day?: string; taskId?: string };
 export const SAY_MAX = 24_000; // ~15 minutes of talking
-export type SayResult = { kind: SayItem["kind"]; label: string; undo?: Undo; error?: string };
+export type SayResult = { kind: SayItem["kind"]; label: string; undo?: Undo; error?: string; warn?: string };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const str = (v: unknown, max = 200) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -40,8 +45,9 @@ const hhmm = (v: unknown) => {
 };
 
 const SYSTEM = `You turn what Lind just said (often spoken, maybe Albanian or English, maybe rambling) into items for his day planner. Return JSON {"items": [...]}, one item per thing he asked for, in the order he said them. Kinds:
-{"kind":"task","title":string,"day":"YYYY-MM-DD","estimateMin":number,"priority":0-3,"due":"YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" | null,"goalId":string|null,"notes":string|null,"steps":[string]}
+{"kind":"task","title":string,"day":"YYYY-MM-DD","estimateMin":number,"estimateSaid":boolean,"priority":0-3,"due":"YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" | null,"goalId":string|null,"notes":string|null,"steps":[string]}
   — something to get done, no fixed time ("finish the pitch today", "call the bank tomorrow").
+  estimateMin is ALWAYS set: the minutes he names ("takes about two hours" = 120, estimateSaid true); otherwise your honest guess of how long it takes him, with the notes and steps in mind (a call 15, an email 15–30, writing or building 60–180), estimateSaid false.
 {"kind":"block","title":string,"day":"YYYY-MM-DD","start":"HH:MM"|null,"length":minutes,"goalId":string|null,"notes":string|null,"steps":[string]}
   — time HE sets aside to do something himself ("gym at 6 for an hour", "two hours of coding after lunch", "study from 15 to 17"). start null = the next free time today.
 {"kind":"event","title":string,"date":"YYYY-MM-DD","start":"HH:MM"|null,"end":"HH:MM"|null,"notes":string|null}
@@ -66,7 +72,9 @@ export async function parseSay(text: string, from: "today" | "goals" = "today"):
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long" }).format(new Date(`${today}T12:00:00Z`));
   const user = `Now: ${weekday} ${today}, ${clockNow(tz)} (${tz}). Tomorrow: ${addDays(today, 1)}.\nGoals (id | title): ${goals.map((g) => `${g.id} | ${g.title}`).join("; ") || "none"}\nOpen tasks (id | title): ${open.map((t) => `${t.id} | ${t.title}`).join("; ") || "none"}\n${from === "goals" ? "He is on the Goals page: a long-term ambition is a goal, and all he says about it goes in that goal's notes.\n" : ""}\nLind said: ${text}`;
   // Room for the answer grows with what he said. No usable answer is a failure, never "you said nothing".
-  const out = await askJSON<{ items: unknown[] }>(SYSTEM, user, { maxTokens: Math.min(6000, 2500 + Math.round(text.length / 2)), temperature: 0.1, good: (o) => Array.isArray(o.items) });
+  // Sol (the owner's gpt-6.2-sol; other accounts' own providers) first, the quota ladder when it can't.
+  const fromSol = await solJSON<{ items: unknown[] }>(SYSTEM, user, 150_000, process.env.SAY_SOL_EFFORT ?? "low").catch(() => null);
+  const out = Array.isArray(fromSol?.items) ? fromSol : await askJSON<{ items: unknown[] }>(SYSTEM, user, { maxTokens: Math.min(6000, 2500 + Math.round(text.length / 2)), temperature: 0.1, good: (o) => Array.isArray(o.items) });
   if (!Array.isArray(out?.items)) throw new Error("Couldn't sort that right now — the models are busy. Your words are safe below.");
   const raw = out.items;
   return draftItems(raw, cleanItems(raw, today, new Set(goals.map((g) => g.id))), text, open.map((t) => ({ id: t.id, title: t.title })));
@@ -144,7 +152,8 @@ export function cleanItems(raw: unknown, today: string, goalIds: Set<string>): S
       const due = typeof x.due === "string" && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(x.due) ? x.due : undefined;
       const est = Number(x.estimateMin);
       const pr = Number(x.priority);
-      out.push({ kind: "task", title, day, due, goalId, estimateMin: est > 0 ? Math.min(600, Math.round(est)) : undefined, priority: [0, 1, 2, 3].includes(pr) ? (pr as 0 | 1 | 2 | 3) : undefined, notes, steps });
+      // No estimate from the model: half an hour, marked as a guess, so the planner can still book it.
+      out.push({ kind: "task", title, day, due, goalId, estimateMin: est > 0 ? Math.min(600, Math.round(est)) : 30, estimateSaid: est > 0 && x.estimateSaid === true, priority: [0, 1, 2, 3].includes(pr) ? (pr as 0 | 1 | 2 | 3) : undefined, notes, steps });
     } else if (x.kind === "block") {
       const len = Number(x.length);
       out.push({ kind: "block", title, day, start: hhmm(x.start), length: len >= 10 ? Math.min(240, Math.round(len)) : 60, goalId, notes, steps });
@@ -163,6 +172,23 @@ export function cleanItems(raw: unknown, today: string, goalIds: Set<string>): S
     }
   }
   return out;
+}
+
+// Saving these changes today's plan or list, so the day should be fitted again.
+export function touchesDay(items: SayItem[], day: string): boolean {
+  return items.some((it) => (it.kind === "event" ? it.date === day : it.kind === "task" || it.kind === "block" ? it.day === day : false));
+}
+
+// What a block at a time he named would sit on top of: his calendar and the blocks he pinned or started.
+async function clashWith(day: string, start: string, length: number): Promise<string | undefined> {
+  const s = Number(start.slice(0, 2)) * 60 + Number(start.slice(3));
+  const hit = (a: number, b: number) => s < b && s + length > a;
+  const fixed = activeBlocks(readPlan(day)).filter((b) => b.pinned || b.status === "running" || b.status === "done");
+  const block = fixed.find((b) => hit(Number(b.start.slice(0, 2)) * 60 + Number(b.start.slice(3)), Number(b.end.slice(0, 2)) * 60 + Number(b.end.slice(3))));
+  if (block) return `Overlaps "${block.title}" (${block.start}–${block.end}).`;
+  if (day !== coachNow().day) return;
+  const busy = await calendarBusy().catch(() => []);
+  if (busy.some(([a, b]) => hit(a, b))) return "Overlaps something on your calendar at that time.";
 }
 
 // The calendar mirror of a day's plan: today keeps its past blocks; another day is rewritten whole.
@@ -202,9 +228,11 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
         }
         // A block has no notes of its own: details live on a task linked to it.
         const task = it.notes || it.steps?.length ? addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" }) : undefined;
-        const b = addBlock(it.day, { start, length: it.length, title: it.title, goalId: it.goalId, taskId: task?.id, kind: it.goalId ? "focus" : "task" });
+        // A time he named is his: pinned, so re-plans flow around it. A clash is said, not silently fixed.
+        const warn = it.start ? await clashWith(it.day, start, it.length) : undefined;
+        const b = addBlock(it.day, { start, length: it.length, title: it.title, goalId: it.goalId, taskId: task?.id, kind: it.goalId ? "focus" : "task", pinned: !!it.start });
         const calErr = await syncDay(it.day);
-        out.push({ kind: "block", label: `Block · ${b.start}–${b.end} ${b.title}${it.day !== today ? ` · ${fmtDay(it.day, today)}` : ""}`, undo: { kind: "block", id: b.id, day: it.day, taskId: task?.id }, error: calErr });
+        out.push({ kind: "block", label: `Block · ${b.start}–${b.end} ${b.title}${it.day !== today ? ` · ${fmtDay(it.day, today)}` : ""}`, undo: { kind: "block", id: b.id, day: it.day, taskId: task?.id }, error: calErr, warn });
       } else if (it.kind === "event") {
         if (!calendarConnected()) {
           out.push({ kind: "event", label: `Event · ${it.title}`, error: "Google Calendar isn't connected." });

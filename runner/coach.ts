@@ -10,7 +10,7 @@ import { assistantTick, eveningNote } from "./assistant";
 import { autopilotTick, stepSettled } from "./autopilot";
 import { buddyTick } from "./buddy";
 import { notify, sweepNotices } from "./notify";
-import { perTenant } from "../lib/tenant";
+import { perTenant, tenantId } from "../lib/tenant";
 
 // The Coach, runner side (Lind chose "Coach", 2026-10-31): a push when a block starts, a nudge when
 // it hasn't been started 10 minutes in, a halfway check-in on long blocks, "done?" at the end, a
@@ -24,20 +24,31 @@ const PLAN_REMINDER = () => process.env.COACH_PLAN_AT ?? "08:15";
 const RECAP_AT = () => process.env.COACH_RECAP_AT ?? "21:30";
 const PUSH_AT = () => process.env.GOGGINS_AT ?? "07:40";
 // One copy per account (the runner runs every user's jobs in turn).
-const st = perTenant(() => ({ pushTried: new Map<string, number>(), lastMinute: "", busy: false }));
+const st = perTenant(() => ({ pushTried: new Map<string, number>(), lastMinute: "", busy: false, busySince: 0 }));
+// A run that never finishes (a request that hangs) used to keep `busy` set forever: from 2026-12-01 the
+// owner's coach, Autopilot and briefings all stopped while other accounts went on. Past this, let go.
+const STUCK_MS = 20 * 60_000;
 
 const fmtMin = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 
 export function coachTick() {
-  if (st().busy || process.env.COACH_ENABLED === "0") return;
+  if (process.env.COACH_ENABLED === "0") return;
+  if (st().busy && Date.now() - st().busySince > STUCK_MS) {
+    log(`account ${tenantId()}: the last run hung for ${Math.round((Date.now() - st().busySince) / 60_000)} min — starting fresh`);
+    st().busy = false;
+  }
+  if (st().busy) return;
   const tz = coachTz();
   const minute = clockNow(tz);
   if (minute === st().lastMinute) return;
   st().lastMinute = minute;
   st().busy = true;
+  const since = (st().busySince = Date.now());
   void run(tz, minute)
-    .catch((e) => log(e instanceof Error ? e.message : e))
-    .finally(() => (st().busy = false));
+    .catch((e) => log(tenantId(), e instanceof Error ? e.message : e))
+    .finally(() => {
+      if (st().busySince === since) st().busy = false;
+    });
 }
 
 async function run(tz: string, minute: string) {

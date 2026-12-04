@@ -15,6 +15,8 @@ import { useDictation } from "./transcribe-audio";
 // v5.5: long dictations. A card carries the notes and steps he talked through. Whatever goes wrong, his
 // words stay on screen: try again, make them one task, or save them to the journal. A failed
 // transcription keeps the recording for another go.
+// v6: every task card shows how long it takes (his words, or Sol's guess, editable), and saving anything
+// for today has Sol fit the rest of the day around it — each task in its own time block.
 
 const ICON = { task: ListTodo, block: TimerReset, event: CalendarPlus, goal: Target, habit: Repeat } as const;
 const PRIORITY = [
@@ -28,8 +30,8 @@ type Card = SayDraft & { keep: boolean };
 // One line of detail under a card's title: when and how big.
 function detail(it: SayItem, today: string): string {
   const day = (d: string) => (d === today ? "today" : d);
-  if (it.kind === "task") return [day(it.day), it.estimateMin ? `${it.estimateMin} min` : "", it.due ? `due ${it.due.replace("T", " ")}` : ""].filter(Boolean).join(" · ");
-  if (it.kind === "block") return `${day(it.day)}${it.start ? ` at ${it.start}` : " · next free time"} · ${it.length} min`;
+  if (it.kind === "task") return [day(it.day), it.due ? `due ${it.due.replace("T", " ")}` : ""].filter(Boolean).join(" · ");
+  if (it.kind === "block") return `${day(it.day)}${it.start ? ` at ${it.start} · pinned` : " · next free time"}`;
   if (it.kind === "event") return `${day(it.date)}${it.start ? ` ${it.start}${it.end ? `–${it.end}` : ""}` : " · all day"}`;
   if (it.kind === "goal") return [it.horizon, it.due ? `by ${it.due}` : "", it.next ? `next: ${it.next}` : ""].filter(Boolean).join(" · ");
   return `${it.target}${it.unit ? ` ${it.unit}` : ""} · ${it.days.length ? `${it.days.length} days a week` : "every day"}`;
@@ -48,6 +50,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
   const [err, setErr] = useState("");
   const [leftover, setLeftover] = useState(""); // his words, when they didn't become cards
   const [saved, setSaved] = useState(false);
+  const [fit, setFit] = useState<{ state: "busy" | "done" | "failed"; text: string } | null>(null);
   const voice = useDictation(setTranscript, { disabled: !!busy || transcript !== null, readyText: "Transcript ready to review." });
   const { mic } = voice;
 
@@ -90,12 +93,28 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       setResults(out.results ?? []);
       setCards([]);
       router.refresh();
+      if (out.refit) void fitToday(heard);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy("");
     }
   }
+  // Sol fits the rest of today around what he just added (minutes on a long day). The saved items stay
+  // whatever happens here; a failure only means the plan wasn't redrawn.
+  async function fitToday(note: string) {
+    setFit({ state: "busy", text: "Sol is fitting this into your day…" });
+    try {
+      const res = await fetch("/api/plan/fit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note }) });
+      const out = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(out?.error === "changed" ? "Your plan changed meanwhile — tap Fit again." : (out?.summary ?? out?.error ?? `error ${res.status}`));
+      setFit({ state: "done", text: out.blocks ? `${out.blocks} block${out.blocks === 1 ? "" : "s"} placed. ${out.summary ?? ""}` : (out.summary ?? "Your day already had room for it.") });
+      router.refresh();
+    } catch (e) {
+      setFit({ state: "failed", text: `Saved, but the day wasn't re-planned: ${e instanceof Error ? e.message : e}` });
+    }
+  }
+
   // His words as one task: the first sentence is the title, all of it the notes. A card, so he can rename it.
   function oneTask() {
     const first = leftover.split(/(?<=[.!?])\s/)[0].slice(0, 80).trim();
@@ -119,12 +138,13 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       setBusy("");
     }
   }
-  const edit = (i: number, patch: Partial<Card> & { title?: string; priority?: 0 | 1 | 2 | 3; notes?: string; steps?: string[] }) =>
+  const edit = (i: number, patch: Partial<Card> & { title?: string; priority?: 0 | 1 | 2 | 3; notes?: string; steps?: string[]; minutes?: number }) =>
     setCards((cs) =>
       cs.map((c, k) => {
         if (k !== i) return c;
-        const { title, priority, notes, steps, ...rest } = patch;
-        const item = { ...c.item, ...(title !== undefined ? { title } : {}), ...(priority !== undefined && c.item.kind === "task" ? { priority } : {}), ...(notes !== undefined ? { notes } : {}), ...(steps !== undefined ? { steps } : {}) } as SayItem;
+        const { title, priority, notes, steps, minutes, ...rest } = patch;
+        const time = minutes === undefined ? {} : c.item.kind === "task" ? { estimateMin: minutes, estimateSaid: true } : c.item.kind === "block" ? { length: minutes } : {};
+        const item = { ...c.item, ...time, ...(title !== undefined ? { title } : {}), ...(priority !== undefined && c.item.kind === "task" ? { priority } : {}), ...(notes !== undefined ? { notes } : {}), ...(steps !== undefined ? { steps } : {}) } as SayItem;
         return { ...c, ...rest, item };
       }),
     );
@@ -234,7 +254,25 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <p className="mt-1 pl-[60px] text-[12px] text-faint">{detail(c.item, today)}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-[60px] text-[12px] text-faint">
+                    {(c.item.kind === "task" || c.item.kind === "block") && (
+                      <label className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={5}
+                          max={600}
+                          step={5}
+                          value={c.item.kind === "task" ? (c.item.estimateMin ?? 30) : c.item.length}
+                          onChange={(e) => edit(i, { minutes: Math.max(5, Math.min(600, Number(e.target.value) || 5)) })}
+                          aria-label="How many minutes it takes"
+                          className="tnum h-7 w-[4.2rem] rounded-[7px] border border-line bg-black/30 px-1.5 text-[16px] text-text sm:text-[13px]"
+                        />
+                        min{c.item.kind === "task" && c.item.estimateSaid === false && <span className="text-warn"> · Sol&apos;s guess</span>}
+                      </label>
+                    )}
+                    <span>{detail(c.item, today)}</span>
+                  </div>
                   {"steps" in c.item && !!c.item.steps?.length && (
                     <ol className="mt-1.5 flex flex-col gap-0.5 pl-[60px]">
                       {c.item.steps.map((s, k) => (
@@ -272,6 +310,17 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
           </div>
         </div>
       )}
+      {fit && (
+        <p role="status" className={cn("flex items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px]", fit.state === "failed" ? "text-warn" : fit.state === "done" ? "text-ok" : "text-muted")}>
+          {fit.state === "busy" && <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+          <span className="min-w-0 flex-1">{fit.text}</span>
+          {fit.state === "failed" && (
+            <button onClick={() => void fitToday(heard)} className="press h-8 shrink-0 rounded-[9px] border border-line-hi px-2.5 text-[12px] text-text">
+              Fit again
+            </button>
+          )}
+        </p>
+      )}
       {results.length > 0 && (
         <div className="border-t border-line px-4 py-3">
           <p className="mb-2 line-clamp-2 text-[12px] text-faint">“{heard}”</p>
@@ -284,7 +333,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
                   {failed ? <span className="h-4 w-4 shrink-0 text-center text-bad">!</span> : <Check className="h-4 w-4 shrink-0 text-ok" />}
                   <Icon className="h-3.5 w-3.5 shrink-0 text-muted" />
                   <span className={cn("min-w-0 flex-1 truncate", r.undone && "line-through")}>{r.label}</span>
-                  {r.error && <span className="truncate text-[11.5px] text-warn">{r.error}</span>}
+                  {(r.error || r.warn) && <span className="truncate text-[11.5px] text-warn">{r.error || r.warn}</span>}
                   {r.undo && !r.undone && (
                     <button onClick={() => void undo(i)} className="press flex h-7 shrink-0 items-center gap-1 rounded-[8px] border border-line px-2 text-[12px] text-muted hover:text-text">
                       <RotateCcw className="h-3 w-3" /> Undo

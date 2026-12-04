@@ -30,6 +30,8 @@ export type StoredBlock = {
   // Strict blocks (v5.4): a missed block he dropped, and the reason he gave for it.
   excuse?: string;
   updatedAt?: string;
+  // v6: a block Lind placed himself (by hand or a time he said). Re-plans flow around it, never move it.
+  pinned?: boolean;
   // Coach (v4): when work really started/ended, and the check-ins answered during the block.
   startedAt?: string;
   doneAt?: string;
@@ -104,6 +106,7 @@ function clean(raw: Partial<DayPlan> | null): DayPlan | null {
         updatedAt: b.updatedAt || undefined,
         startedAt: b.startedAt || undefined,
         doneAt: b.doneAt || undefined,
+        pinned: b.pinned === true || undefined,
         // Older files have no check-ins; anything malformed is dropped.
         checkins: Array.isArray(b.checkins) ? b.checkins.filter((c) => c?.at && ["on-track", "stuck", "distracted"].includes(c?.mood)).slice(-20) : undefined,
       })),
@@ -128,7 +131,10 @@ function writePlan(plan: DayPlan) {
 
 // Replanning: match by stable id so a ticked block stays ticked. Blocks that vanished from the new
 // plan are kept as "dropped" history (a done block stays done, so the week's numbers stay honest).
-function savePlanUnlocked(day: string, blocks: PlanBlock[], meta: { tz?: string; summary?: string; note?: string } = {}): DayPlan {
+// meta.replaceFrom (HH:MM): planned, unpinned blocks from then on that the new plan leaves out were only
+// the planner's guesses — they are removed, not kept as "dropped" history (which reads as missed).
+type SaveMeta = { tz?: string; summary?: string; note?: string; replaceFrom?: string };
+function savePlanUnlocked(day: string, blocks: PlanBlock[], meta: SaveMeta = {}): DayPlan {
   const prev = readPlan(day);
   const before = new Map((prev?.blocks ?? []).map((b) => [b.id, b]));
   const seen = new Set<string>();
@@ -159,10 +165,12 @@ function savePlanUnlocked(day: string, blocks: PlanBlock[], meta: { tz?: string;
       startedAt: old?.startedAt,
       doneAt: old?.doneAt,
       checkins: old?.checkins,
+      pinned: old?.pinned,
     });
   }
   for (const old of prev?.blocks ?? []) {
     if (seen.has(old.id) || old.status === "dropped") continue;
+    if (meta.replaceFrom && old.status === "planned" && !old.pinned && !old.startedAt && old.start >= meta.replaceFrom) continue;
     next.push({ ...old, status: old.status === "done" ? "done" : "dropped" });
   }
   next.sort((a, z) => a.start.localeCompare(z.start));
@@ -301,7 +309,7 @@ const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 // A block added by hand ("Focus on this now", "Plan into today"): placed at `start`, `length` minutes.
-function addBlockUnlocked(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus }): StoredBlock {
+function addBlockUnlocked(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus; pinned?: boolean }): StoredBlock {
   const at = new Date().toISOString();
   const plan = readPlan(day) ?? { day, createdAt: at, updatedAt: at, blocks: [] };
   const start = mins(b.start);
@@ -316,6 +324,8 @@ function addBlockUnlocked(day: string, b: { start: string; length: number; title
     status: b.status ?? "planned",
     updatedAt: at,
     startedAt: b.status === "running" ? at : undefined,
+    // Blocks added one at a time are his (a button, a time he said); the planner writes through savePlan.
+    pinned: b.pinned ?? true,
   };
   const base = block.id;
   let n = 2;
@@ -364,7 +374,7 @@ export function blockMinutes(b: StoredBlock): number {
 
 export { addDays as shiftDay, daysOfWeek };
 
-export function savePlan(day: string, blocks: PlanBlock[], meta: { tz?: string; summary?: string; note?: string } = {}): DayPlan {
+export function savePlan(day: string, blocks: PlanBlock[], meta: SaveMeta = {}): DayPlan {
   return withLock("plans", () => savePlanUnlocked(day, blocks, meta));
 }
 
@@ -372,7 +382,7 @@ export function setBlockStatus(day: string, id: string, action: BlockAction): Da
   return withLock("plans", () => setBlockStatusUnlocked(day, id, action));
 }
 
-export function addBlock(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus }): StoredBlock {
+export function addBlock(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus; pinned?: boolean }): StoredBlock {
   return withLock("plans", () => addBlockUnlocked(day, b));
 }
 
@@ -450,7 +460,7 @@ export function restorePlan(day: string, plan: DayPlan | null) {
 // Save a plan only if it still makes sense against the plan as it is now, under the lock: `guard` sees
 // the current file and returns the blocks to save (adjusted), or null to leave it alone. Autopilot uses
 // this so a block Lind started or added while Sol was thinking is never lost.
-export function savePlanIf(day: string, guard: (current: DayPlan | null) => PlanBlock[] | null, meta: { tz?: string; summary?: string; note?: string } = {}): DayPlan | null {
+export function savePlanIf(day: string, guard: (current: DayPlan | null) => PlanBlock[] | null, meta: SaveMeta = {}): DayPlan | null {
   return withLock("plans", () => {
     const blocks = guard(readPlan(day));
     return blocks ? savePlanUnlocked(day, blocks, meta) : null;
