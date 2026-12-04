@@ -97,7 +97,7 @@ export function freeSlots(t: Pick<Today, "today" | "tz" | "events">, now = new D
 }
 
 // opts.keep: blocks that stay as they are (done or running) — their time isn't free and they come back
-// unchanged, so a re-plan never touches what's already happened. opts.useSol: plan with gpt-6.1-sol
+// unchanged, so a re-plan never touches what's already happened. opts.useSol: plan with Sol (gpt-6.2-sol)
 // (Autopilot) instead of Groq; Groq is the fallback.
 // What the planner learns from (v5.2): two weeks of said-vs-did, goals left idle, and what his memory
 // says about each goal (so a block's title can name the real next step).
@@ -158,6 +158,7 @@ export async function planDay(note: string, opts: { useSol?: boolean; keep?: Pla
     `All-day: ${t.events.filter((e) => e.allDay).map((e) => e.title).join("; ") || "none"}`,
     `Open tasks (id | priority | deadline | minutes of work left | goal | title):\n${taskList.slice(0, 30).map((x) => `${x.id} | ${pri[x.priority]} | ${dueOf(x)} | ${remainingMin(x)} | ${x.goalId ?? "—"} | ${x.source === "mentor" ? "[MENTOR ORDER] " : ""}${x.title}${x.subtasks.length ? ` (steps left: ${x.subtasks.filter((st) => !st.done).map((st) => st.title).join("; ")})` : ""}`).join("\n") || "none"}`,
     `Standing priorities from the vault: ${t.priorities.join(" / ") || "none"}`,
+    ...(t.goals[0] ? [`MAIN GOAL — the day is built around it: ${t.goals[0].title}${t.goals[0].why ? ` (why: ${t.goals[0].why})` : ""}. Next action: ${t.goals[0].next || "choose one"}.`] : []),
     `Active goals from the vault (id | horizon | next action | why | due | this week so far):\n${t.goals.map((g) => `${g.id} | ${g.horizon} | ${g.title} → ${g.next || "choose the next action"} | ${g.why || "—"} | ${g.due ?? "no date"} | ${weekly(g.id)}`).join("\n") || "none"}`,
     ...(await learned(t.today, t.goals).catch(() => [])),
     ...(keep.length ? [`Already on the plan and staying (don't schedule over these): ${keep.map((k) => `${k.start}-${k.end} ${k.title}`).join("; ")}`] : []),
@@ -169,6 +170,8 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
 - Only inside the free slots, never overlapping each other. Blocks in 15-minute steps.
 - Where Lind says he is right now overrides everything: never book work his stage doesn't allow yet (no selling or outreach for something that isn't live). Use what he's been saying this week to name blocks after the real next step.
 - Protect today's deadlines first. Then fit [MENTOR ORDER] and high-priority tasks, sized to their remaining minutes.
+- The MAIN GOAL gets the day's first and best deep-work block, titled with the concrete step for today. Where a task serves a goal, say so by its goalId; the summary names how today moves the main goal forward.
+- Each task's "minutes of work left" is how long it takes: block exactly that (split anything over 90 min into sessions with a break between). Every open task gets its own block when it fits.
 - Goals first: each active goal's next action gets a "focus" block long enough to make real progress (45–120 min) before generic tasks, unless Lind's note says otherwise. Goals furthest behind their weekly target get the earliest and longest block; the hardest goal block goes in the morning.
 - Treat only the tasks supplied as available. Then fit the standing priorities as deep "focus" blocks (60–120 min).
 - The point is finishing the day's list: if everything can't fit, schedule the most important and say in the summary which tasks won't fit.
@@ -177,7 +180,7 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
 - taskId: the id from the list when a block is for one task, else null. goalId: the id of the active goal when the block serves it, else null. Never invent ids.
 - Plan for the Lind in "His real pace": if he starts mornings late, don't put the hardest block first thing; if a kind of block overruns, make it longer; if something is usually skipped, make it smaller and earlier. A goal with no work lately MUST get a block today.
 - Leave some slack; do not fill every minute. Titles short, in Lind's language.
-- summary: one sentence on the shape of the day.`, true);
+- summary: one or two sentences: the shape of the day and what it does for the main goal.`, true);
   let model = "AI";
   let out: Partial<Out> | null = null;
   if (opts.useSol) {
@@ -196,7 +199,7 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
   const inProgress = new Set(current?.blocks.filter((b) => b.status === "done" || b.status === "running").map((b) => b.id));
   // Old, unstarted reservations remain in history, but they did not do work on a task.
   const credited = opts.keep ? keep : keep.filter((b) => inProgress.has(b.blockId));
-  const result = draftSchedule(t.today, finishSlots, tasksAt(todosFor(t.today), asOf), credited, new Set(t.goals.map((g) => g.id)), out?.blocks);
+  const result = draftSchedule(t.today, finishSlots, tasksAt(todosFor(t.today), asOf), credited, new Set(t.goals.map((g) => g.id)), out?.blocks, t.goals);
   const base = result.fresh
     ? `${result.fresh} new block${result.fresh === 1 ? "" : "s"} around your existing commitments.`
     : "No new blocks fit today's plan.";

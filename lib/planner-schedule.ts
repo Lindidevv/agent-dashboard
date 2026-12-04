@@ -170,12 +170,40 @@ function validateSuggestions(day: string, raw: unknown, free: FreeSlot[], tasks:
   return accepted;
 }
 
-export function draftSchedule(day: string, slots: FreeSlot[], tasks: Todo[], keep: PlanBlock[], goalIds: Set<string>, raw: unknown) {
+// v6 (Lind: "what I do in a day evolves and wraps around the main goal"): every active goal gets real
+// time every day, whether or not the model remembered it. A day's share of the weekly target, else 45 min.
+export type PlanGoal = { id: string; title: string; next?: string; weeklyMin?: number };
+export const goalDailyMin = (g: Pick<PlanGoal, "weeklyMin">) => (g.weeklyMin ? Math.min(120, Math.max(30, ceilQuarter(g.weeklyMin / 5))) : 45);
+
+// Goals (in order: the main goal first) with no block today get one focus block each, earliest first,
+// with a short breather between them. Goals come after deadlines, before the rest of the list.
+function placeGoals(day: string, free: FreeSlot[], goals: PlanGoal[], occupied: PlanBlock[], max: number): PlanBlock[] {
+  let slots = subtractSlots(free, occupied.map(timesOf));
+  const out: PlanBlock[] = [];
+  let earliest = 0;
+  for (const g of goals) {
+    if (out.length >= max || occupied.some((b) => b.goalId === g.id)) continue;
+    const want = goalDailyMin(g);
+    const open = slots.map((x) => ({ start: Math.max(x.start, earliest), end: x.end })).filter((x) => x.end - x.start >= 30);
+    const slot = open.find((x) => x.end - x.start >= want) ?? open.sort((a, b) => b.end - b.start - (a.end - a.start))[0];
+    if (!slot) continue;
+    const span = floorQuarter(Math.min(want, slot.end - slot.start));
+    const start = toHHMM(slot.start), end = toHHMM(slot.start + span);
+    const title = (g.next?.trim() || g.title).slice(0, 100);
+    out.push({ blockId: blockId(day, start, title), kind: "focus", goalId: g.id, title, start, end });
+    slots = subtractSlots(slots, [{ start: slot.start, end: slot.start + span }]);
+    earliest = slot.start + span + QUARTER;
+  }
+  return out;
+}
+
+export function draftSchedule(day: string, slots: FreeSlot[], tasks: Todo[], keep: PlanBlock[], goalIds: Set<string>, raw: unknown, goals: PlanGoal[] = []) {
   const must = tasks.filter((t) => t.due?.startsWith(day) || t.priority === 3 || t.source === "mentor");
   const reserved = placeTasks(day, slots, must, keep, MAX_PLAN_BLOCKS);
   const ai = validateSuggestions(day, raw, slots, tasks, goalIds, [...keep, ...reserved], MAX_PLAN_BLOCKS - reserved.length);
-  const filled = placeTasks(day, slots, tasks, [...keep, ...reserved, ...ai], MAX_PLAN_BLOCKS - reserved.length - ai.length);
-  const blocks = [...keep, ...reserved, ...ai, ...filled].sort((a, b) => a.start.localeCompare(b.start));
+  const goalTime = placeGoals(day, slots, goals.filter((g) => goalIds.has(g.id)), [...keep, ...reserved, ...ai], MAX_PLAN_BLOCKS - reserved.length - ai.length);
+  const filled = placeTasks(day, slots, tasks, [...keep, ...reserved, ...ai, ...goalTime], MAX_PLAN_BLOCKS - reserved.length - ai.length - goalTime.length);
+  const blocks = [...keep, ...reserved, ...ai, ...goalTime, ...filled].sort((a, b) => a.start.localeCompare(b.start));
   const used = usedMinutes(blocks);
   return { blocks, fresh: blocks.length - keep.length, ai: ai.length, left: tasks.filter((t) => uncovered(t, used) > 0) };
 }

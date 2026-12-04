@@ -1,13 +1,14 @@
 import { autopilotEnabled, markStep, readAutopilot, runEvening, runMidday, runMorning, syncCalendar, type Step, type StepLog } from "../lib/autopilot";
 import { coachNow } from "../lib/coach";
 import { notify } from "./notify";
-import { perTenant } from "../lib/tenant";
+import { perTenant, tenantId } from "../lib/tenant";
 
 // Autopilot, runner side (v5.1): runs each step once a day at its time (or up to 3 hours later if the
 // runner was down or Sol failed — 3 tries, 15 minutes apart), in the background, and pushes what it did
 // with a link to undo it. The Day assistant's briefing for that slot waits until the step is done.
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), "autopilot:", ...a);
+const logFor = (...a: unknown[]) => log(`[${tenantId()}]`, ...a);
 const AT: Record<Step, () => string> = {
   morning: () => process.env.AUTOPILOT_MORNING_AT ?? process.env.BRIEF_MORNING_AT ?? "07:30",
   midday: () => process.env.AUTOPILOT_MIDDAY_AT ?? process.env.BRIEF_MIDDAY_AT ?? "13:00",
@@ -16,7 +17,9 @@ const AT: Record<Step, () => string> = {
 const RUN: Record<Step, () => Promise<StepLog> | StepLog> = { morning: runMorning, midday: runMidday, evening: runEvening };
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 // One copy per account (the runner runs every user's jobs in turn).
-const st = perTenant(() => ({ tries: new Map<string, { n: number; last: number }>(), running: false }));
+const st = perTenant(() => ({ tries: new Map<string, { n: number; last: number }>(), running: false, since: 0 }));
+// Sol gets 8 minutes; a step still "running" after 25 has hung — let go so the next step can run.
+const STUCK_MS = 25 * 60_000;
 
 const PUSH: Record<Step, (l: StepLog) => { title: string; body: string } | null> = {
   morning: (l) => (l.skipped ? null : { title: `Your day is planned: ${l.blocks ?? 0} blocks`, body: `${l.summary.slice(0, 120)} — tap to see it or undo.` }),
@@ -28,6 +31,10 @@ const PUSH: Record<Step, (l: StepLog) => { title: string; body: string } | null>
 const settled = (l: StepLog | undefined) => !!l && !l.failed;
 
 export function autopilotTick(minute: string) {
+  if (st().running && Date.now() - st().since > STUCK_MS) {
+    log(`account ${tenantId()}: a step hung for ${Math.round((Date.now() - st().since) / 60_000)} min — letting go`);
+    st().running = false;
+  }
   if (st().running || !autopilotEnabled()) return;
   const day = coachNow().day;
   const done = readAutopilot(day).steps;
@@ -46,18 +53,22 @@ export function autopilotTick(minute: string) {
     if (Date.now() - t.last < 15 * 60_000) continue;
     st().tries.set(key, { n: t.n + 1, last: Date.now() });
     st().running = true;
+    const since = (st().since = Date.now());
+    const release = () => {
+      if (st().since === since) st().running = false;
+    };
     // The plan is saved but the calendar write failed: only that is tried again.
     if (prev && settled(prev) && prev.calendarPending) {
       void syncCalendar(day)
         .then((err) => (err ? log(step, "calendar still failing", err) : markStep(day, step, { ...prev, calendarPending: false, error: undefined })))
-        .finally(() => (st().running = false));
+        .finally(release);
       return;
     }
     // Inside .then, so a step that throws synchronously still releases `running`.
     void Promise.resolve()
       .then(() => RUN[step]())
       .then(async (l) => {
-        log(step, l.skipped ? `skipped (${l.skipped})` : l.error ? `error: ${l.error}` : l.summary);
+        logFor(step, l.skipped ? `skipped (${l.skipped})` : l.error ? `error: ${l.error}` : l.summary);
         const p = l.failed ? null : PUSH[step](l);
         if (p)
           await notify({
@@ -72,7 +83,7 @@ export function autopilotTick(minute: string) {
           });
       })
       .catch((e) => log(step, e instanceof Error ? e.message : e))
-      .finally(() => (st().running = false));
+      .finally(release);
     return;
   }
 }
