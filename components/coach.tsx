@@ -22,7 +22,7 @@ export function useCoach(every = 30_000) {
   }, []);
   useEffect(() => {
     void load();
-    const t = setInterval(load, every);
+    const t = setInterval(() => !document.hidden && void load(), every);
     const back = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", back);
     return () => {
@@ -143,7 +143,15 @@ export function PushSwitch({ className }: { className?: string }) {
   useEffect(() => {
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setState("unsupported");
     if (Notification.permission === "denied") return setState("denied");
-    void navigator.serviceWorker.getRegistration("/sw.js").then((r) => r?.pushManager.getSubscription().then((s) => s && setState("on")));
+    // A phone that is subscribed tells the server again on each visit: a list pruned after a push
+    // service error heals itself instead of staying silent.
+    void navigator.serviceWorker.getRegistration("/sw.js").then((r) =>
+      r?.pushManager.getSubscription().then((s) => {
+        if (!s) return;
+        setState("on");
+        void fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: s.toJSON() }) }).catch(() => {});
+      }),
+    );
   }, []);
 
   async function enable() {

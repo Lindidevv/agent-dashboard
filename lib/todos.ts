@@ -174,11 +174,10 @@ function importTickTickUnlocked(tasks: { id: string; projectId: string; title: s
     // The sync loop recovers managed copies using this marker. Importing one as an unrelated
     // TickTick task before recovery would duplicate local work after a lost create response.
     if (known.has(x.id) || /(?:^|\n)Dashboard task: t-[a-z\d-]+(?:\r?\n|$)/i.test(x.content ?? "")) continue;
-    known.add(x.id);
     const d = x.due ? (DAY.test(x.due) ? { day: x.due, time: "" } : local(x.due)) : null;
     const t = clean({
       id: newId(),
-      title: x.title,
+      title: x.title?.trim(),
       notes: x.content,
       priority: (x.priority >= 5 ? 3 : x.priority >= 3 ? 2 : x.priority >= 1 ? 1 : 0) as Priority,
       estimateMin: 30,
@@ -192,6 +191,7 @@ function importTickTickUnlocked(tasks: { id: string; projectId: string; title: s
       ticktick: { id: x.id, projectId: x.projectId },
     });
     if (t) {
+      known.add(x.id);
       all.push(t);
       n++;
     }

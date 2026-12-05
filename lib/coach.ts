@@ -93,6 +93,15 @@ export type GoalProgress = {
   streak: number; // consecutive days (to today) with a done block for it
   lastWorked?: string; // day
   days: { day: string; min: number }[]; // the last 7 days
+  sessionMin: number; // his usual focus block on it (median of the last 60 days' done blocks), 50 if none yet
+  taskMin: number; // his usual task size on it (median estimate of its finished tasks), 45 if none yet
+};
+
+const median = (xs: number[], fallback: number, lo: number, hi: number) => {
+  if (!xs.length) return fallback;
+  const s = [...xs].sort((a, z) => a - z);
+  const m = s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  return Math.min(hi, Math.max(lo, Math.round(m / 5) * 5));
 };
 
 const DEFAULT_TARGET = 240;
@@ -109,6 +118,7 @@ export function goalProgress(at = new Date()): GoalProgress[] {
   // unless a done block for that task already counted the real minutes.
   const since = look[look.length - 1];
   const taskMin = new Map<string, number>(); // `${goalId}|${day}` → minutes
+  const doneTasks = listTodos().filter((t) => t.done && t.goalId && t.doneAt && dayString(tz, new Date(t.doneAt)) >= since);
   for (const t of listTodos()) {
     if (!t.done || !t.goalId || !t.doneAt) continue;
     const d = dayString(tz, new Date(t.doneAt));
@@ -136,6 +146,8 @@ export function goalProgress(at = new Date()): GoalProgress[] {
         streak,
         lastWorked: look.find((d) => doneOn(d) > 0),
         days: last7.map((day) => ({ day, min: doneOn(day) })),
+        sessionMin: median(look.flatMap((d) => (plans.get(d) ?? []).filter((b) => b.goalId === goal.id && b.status === "done").map(blockMinutes)), 50, 15, 150),
+        taskMin: median(doneTasks.filter((t) => t.goalId === goal.id).map((t) => t.estimateMin), 45, 10, 240),
       };
     })
     .sort((a, z) => (a.goal.horizon === z.goal.horizon ? 0 : a.goal.horizon === "now" ? -1 : z.goal.horizon === "now" ? 1 : a.goal.horizon === "short" ? -1 : 1));
@@ -226,12 +238,17 @@ export function saveRecap(r: Recap) {
 
 // Today's timed calendar events as busy minutes (so "Plan into today" never lands on a class).
 export async function calendarBusy(): Promise<[number, number][]> {
-  const { agenda, calendarConnected } = await import("./calendar");
+  return (await calendarBusyOrNull(false)) ?? [];
+}
+// The same, but a calendar that is connected and couldn't be read gives null: unknown is not free.
+export async function calendarBusyOrNull(strict = true): Promise<[number, number][] | null> {
+  const { agenda } = await import("./calendar");
   if (!calendarReadable()) return [];
   const tz = coachTz();
   const day = dayString(tz);
-  const a = await agenda(1).catch(() => null);
-  return (a?.events ?? [])
+  const a = await agenda(1, { strict }).catch(() => null);
+  if (!a) return strict ? null : [];
+  return (a.events ?? [])
     .filter((e) => !e.allDay && !e.planned && dayString(tz, new Date(e.start)) === day)
     .map((e) => [toMin(clockNow(tz, new Date(e.start))), Math.max(toMin(clockNow(tz, new Date(e.start))) + 5, dayString(tz, new Date(e.end)) === day ? toMin(clockNow(tz, new Date(e.end))) : 24 * 60)] as [number, number]);
 }

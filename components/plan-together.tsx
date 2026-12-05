@@ -251,6 +251,16 @@ export function PlanTalkPanel({ title, talk }: { title: string; talk: PlanTalk }
           {busy === "answer" ? "Working it out…" : draft ? "Redo the plan" : "Draft the plan"}
         </button>
       </div>
+      {/* Lock waits while a correction is written, so it can't lock the plan the note was about to change:
+          say so, with a way out, instead of a dead button. */}
+      {draft && !!text.trim() && !busy && (
+        <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-warn" role="status">
+          You wrote a correction — redo the plan with it, or
+          <button onClick={() => setText("")} className="min-h-11 underline underline-offset-4 hover:text-text">
+            clear it to lock this one
+          </button>
+        </p>
+      )}
       {draft && <p className="text-[12.5px] text-faint">Your mentor gives daily orders only from a plan you&apos;ve locked.</p>}
     </li>
   );

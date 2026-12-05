@@ -31,11 +31,11 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
-  async function addTask(goalId: string, title: string) {
+  async function addTask(goalId: string, title: string, estimateMin: number) {
     setBusy(`task:${goalId}`);
     setError("");
     try {
-      const res = await fetch("/api/todos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, goalId, estimateMin: 45, priority: 2 }) });
+      const res = await fetch("/api/todos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, goalId, estimateMin, priority: 2 }) });
       const out = await res.json().catch(() => null);
       if (!res.ok) throw new Error(out?.error ?? `error ${res.status}`);
       router.refresh();
@@ -152,7 +152,7 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
                         </span>
                       )}
                     </p>
-                    <h3 className="mt-1.5 text-[16px] leading-snug font-semibold tracking-[-0.01em]">{p.goal.title}</h3>
+                    <h3 className="mt-1.5 text-[16px] leading-snug font-semibold tracking-[-0.01em]"><Link href={`/goals/${p.goal.id}`} className="underline-offset-4 hover:underline">{p.goal.title}</Link></h3>
                     <p className="mt-1 text-[13px] text-muted">{p.goal.next ? `Next: ${p.goal.next}` : "No next action yet — add one below."}</p>
                   </div>
                 </div>
@@ -190,19 +190,19 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
                       </div>
                     ))}
                     {p.goal.next && !hasNext && (
-                      <button onClick={() => void addTask(p.goal.id, p.goal.next)} disabled={!!busy} className="flex h-8 items-center gap-1.5 self-start rounded-[9px] px-2 text-left text-[12.5px] text-muted hover:bg-white/5 hover:text-text">
+                      <button onClick={() => void addTask(p.goal.id, p.goal.next, p.taskMin)} disabled={!!busy} className="flex min-h-11 items-center gap-1.5 self-start rounded-[9px] px-2 text-left text-[12.5px] text-muted hover:bg-white/5 hover:text-text">
                         {busy === `task:${p.goal.id}` ? <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <ListPlus className="h-3.5 w-3.5 shrink-0 text-hermes" />} <span className="truncate">Put “{p.goal.next}” on today&apos;s tasks</span>
                       </button>
                     )}
                   </div>
                 )}
-                {!p.goal.done && <GoalTaskInput onAdd={(title) => addTask(p.goal.id, title)} busy={busy === `task:${p.goal.id}`} />}
+                {!p.goal.done && <GoalTaskInput onAdd={(title) => addTask(p.goal.id, title, p.taskMin)} busy={busy === `task:${p.goal.id}`} />}
                 {!p.goal.done && (
                   <div className="relative mt-4 flex gap-2">
-                    <button onClick={() => void act("focus", p.goal.id, 50)} disabled={!!busy} className="press flex h-10 flex-1 items-center justify-center gap-2 rounded-[11px] bg-text text-sm font-medium text-bg">
-                      {busy === `focus:${p.goal.id}` ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Focus now · 50m
+                    <button onClick={() => void act("focus", p.goal.id, p.sessionMin)} disabled={!!busy} className="press flex h-10 flex-1 items-center justify-center gap-2 rounded-[11px] bg-text text-sm font-medium text-bg">
+                      {busy === `focus:${p.goal.id}` ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Focus now · {p.sessionMin}m
                     </button>
-                    <button onClick={() => void act("plan", p.goal.id, 50)} disabled={!!busy} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line px-3 text-sm text-muted hover:text-text" aria-label={`Plan 50 minutes on ${p.goal.title} into today`}>
+                    <button onClick={() => void act("plan", p.goal.id, p.sessionMin)} disabled={!!busy} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line px-3 text-sm text-muted hover:text-text" aria-label={`Plan ${p.sessionMin} minutes on ${p.goal.title} into today`}>
                       {busy === `plan:${p.goal.id}` ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />} Plan
                     </button>
                   </div>
@@ -233,7 +233,7 @@ function GoalTaskInput({ onAdd, busy }: { onAdd: (title: string) => Promise<void
       className="relative mt-2 flex items-center gap-2"
     >
       <Plus className="h-3.5 w-3.5 shrink-0 text-faint" aria-hidden />
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a task for this goal…" aria-label="Add a task for this goal" className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint" />
+      <input type="text" autoComplete="off" enterKeyHint="done" value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a task for this goal…" aria-label="Add a task for this goal" className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint" />
       {busy && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-faint" />}
     </form>
   );

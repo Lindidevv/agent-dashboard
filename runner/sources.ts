@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { calendarConnected, gcal } from "../lib/calendar";
+import { setSourceStatus } from "../lib/brain";
 import { dataDir } from "../lib/tenant";
 import { isOwner, perTenant } from "../lib/tenant";
 
@@ -37,8 +38,10 @@ async function gh<T>(url: string): Promise<T | null> {
 type GhIssue = { number: number; title: string; body?: string | null; state: string; html_url: string; updated_at: string; user?: { login?: string }; labels?: { name?: string }[]; pull_request?: unknown };
 
 async function syncGithub() {
+  if (!isOwner() || !(process.env.GITHUB_READ_TOKEN ?? process.env.GITHUB_TOKEN)) return;
   const repos = await gh<{ full_name: string; pushed_at: string; archived: boolean }[]>("/user/repos?per_page=100&affiliation=owner,collaborator&sort=pushed");
-  if (!repos) return;
+  // A failed sync is shown on the Memory page instead of the source quietly going stale.
+  if (!repos) return setSourceStatus("github-issues", { error: "Couldn't list your GitHub repos (token or GitHub down)." });
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
   const items: GithubItem[] = [];
   // A repo whose request fails keeps what was synced last time, so a GitHub hiccup never empties it.
@@ -71,6 +74,7 @@ async function syncGithub() {
     }
   }
   save("github.json", { at: new Date().toISOString(), items });
+  setSourceStatus("github-issues", { ok: true, count: items.length });
   log("github", items.length);
 }
 
@@ -79,7 +83,10 @@ type GEvent = { id: string; summary?: string; description?: string; location?: s
 async function syncCalendar() {
   if (!calendarConnected()) return;
   const q = new URLSearchParams({ timeMin: new Date(Date.now() - 60 * 86_400_000).toISOString(), timeMax: new Date(Date.now() + 14 * 86_400_000).toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "2500" });
-  const out = await gcal<{ items?: GEvent[] }>(`/calendars/primary/events?${q}`);
+  const out = await gcal<{ items?: GEvent[] }>(`/calendars/primary/events?${q}`).catch((e) => {
+    setSourceStatus("calendar", { error: e instanceof Error ? e.message : String(e) });
+    throw e;
+  });
   const items: CalendarItem[] = (out.items ?? [])
     .filter((e) => e.summary)
     .map((e) => ({
@@ -94,6 +101,7 @@ async function syncCalendar() {
       planned: !!e.extendedProperties?.private?.agentDashPlan,
     }));
   save("calendar.json", { at: new Date().toISOString(), items });
+  setSourceStatus("calendar", { ok: true, count: items.length });
   log("calendar", items.length);
 }
 

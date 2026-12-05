@@ -60,27 +60,33 @@ export async function today({ verifyCalendar = false }: { verifyCalendar?: boole
   let calendarUnverified = false;
   let events: CalEvent[] = [];
   let tomorrow: CalEvent[] = [];
-  if (calendarReadable()) {
-    try {
-      const a = await agenda(2, { strict: verifyCalendar });
-      tz = a.tz;
-      day = a.today;
-      events = a.events.filter((e) => eventOnDay(e, day, tz));
-      tomorrow = a.events.filter((e) => eventOnDay(e, addDays(day, 1), tz));
-    } catch (err) {
-      calendarUnverified = true;
-      errors.push(err instanceof Error ? err.message : String(err));
-    }
+  // Google and TickTick are asked at the same time (they used to wait on each other).
+  const [cal, tick] = await Promise.allSettled([
+    calendarReadable() ? agenda(2, { strict: verifyCalendar }) : Promise.resolve(null),
+    ticktickConnected() ? openTasks(tz, day) : Promise.resolve(null),
+  ]);
+  if (cal.status === "fulfilled" && cal.value) {
+    const a = cal.value;
+    tz = a.tz;
+    day = a.today;
+    events = a.events.filter((e) => eventOnDay(e, day, tz));
+    tomorrow = a.events.filter((e) => eventOnDay(e, addDays(day, 1), tz));
+  } else if (cal.status === "rejected") {
+    calendarUnverified = true;
+    errors.push(cal.reason instanceof Error ? cal.reason.message : String(cal.reason));
   }
-  if (ticktickConnected()) {
+  if (tick.status === "fulfilled" && tick.value) {
     try {
-      const tt = await openTasks(tz, day);
+      const tt = tick.value;
       importTickTick([...tt.overdue, ...tt.today, ...tt.inbox], day, tz);
-      // Tasks ticked here whose TickTick completion failed earlier: try again.
-      for (const x of listTodos().filter((x) => x.done && x.ticktick?.pending).slice(0, 5)) await completeInTickTick(x);
+      // Tasks ticked here whose TickTick completion failed earlier: tried again behind the page.
+      const pending = listTodos().filter((x) => x.done && x.ticktick?.pending).slice(0, 5);
+      if (pending.length) void (async () => { for (const x of pending) await completeInTickTick(x).catch(() => {}); })();
     } catch (err) {
       errors.push(`TickTick: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } else if (tick.status === "rejected") {
+    errors.push(`TickTick: ${tick.reason instanceof Error ? tick.reason.message : String(tick.reason)}`);
   }
   // Emails that ask Lind to do something become tasks (read by the runner, added here once each).
   try {
@@ -118,7 +124,10 @@ export async function learned(day: string, goals: Goal[]): Promise<string[]> {
   ];
 }
 
-export async function planDay(note: string, opts: { useSol?: boolean; keep?: PlanBlock[]; skipMissedToday?: boolean } = {}): Promise<{ blocks: PlanBlock[]; summary: string; day: string; tz: string; model: string; baseRevision: string }> {
+// Why a plan came back with nothing new: the Autopilot tells these apart instead of calling every one "planned".
+export type PlanReason = "calendar-unverified" | "no-free-time" | "nothing-new";
+
+export async function planDay(note: string, opts: { useSol?: boolean; keep?: PlanBlock[]; skipMissedToday?: boolean } = {}): Promise<{ blocks: PlanBlock[]; summary: string; day: string; tz: string; model: string; baseRevision: string; reason?: PlanReason; left?: number }> {
   const t = await today({ verifyCalendar: true });
   const now = new Date();
   const current = readPlan(t.today);
@@ -126,10 +135,10 @@ export async function planDay(note: string, opts: { useSol?: boolean; keep?: Pla
   const meta = { day: t.today, tz: t.tz, baseRevision };
   const keep = opts.keep ?? protectedPlanBlocks(current, now, t.tz);
   const existing = opts.keep ?? []; // manual preview lists proposed work, not the protected history
-  if (t.calendarUnverified) return { ...meta, blocks: existing, summary: "Calendar appointments could not be verified. No new blocks were proposed.", model: "—" };
+  if (t.calendarUnverified) return { ...meta, blocks: existing, summary: "Calendar appointments could not be verified. No new blocks were proposed.", model: "—", reason: "calendar-unverified" };
   const busy = keep.map((b) => { const times = timesOf(b); return { s: times.start, e: times.end }; });
   const slots = freeSlots(t, now, busy);
-  if (!slots.length) return { ...meta, blocks: existing, summary: "No free time left today.", model: "—" };
+  if (!slots.length) return { ...meta, blocks: existing, summary: "No free time left today.", model: "—", reason: "no-free-time" };
   // A task can have an old deadline and still be intentionally moved into today. Truly old items
   // stay in backlog until selected, instead of taking a slot every morning.
   const tasksAt = (todos: ReturnType<typeof todosFor>, at: Date): Todo[] => {
@@ -195,7 +204,7 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
   // it finishes, never the stale availability from the prompt.
   const asOf = new Date();
   const finishSlots = freeSlots(t, asOf, busy);
-  if (!finishSlots.length) return { ...meta, blocks: existing, summary: "No free time left today.", model: "—" };
+  if (!finishSlots.length) return { ...meta, blocks: existing, summary: "No free time left today.", model: "—", reason: "no-free-time" };
   const inProgress = new Set(current?.blocks.filter((b) => b.status === "done" || b.status === "running").map((b) => b.id));
   // Old, unstarted reservations remain in history, but they did not do work on a task.
   const credited = opts.keep ? keep : keep.filter((b) => inProgress.has(b.blockId));
@@ -209,7 +218,7 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
     : "";
   const preserved = new Set(keep.map((b) => b.blockId));
   const blocks = opts.keep ? result.blocks : result.blocks.filter((b) => !preserved.has(b.blockId));
-  return { ...meta, blocks, summary: base + fallback + left, model: result.ai ? model : "local fallback" };
+  return { ...meta, blocks, summary: base + fallback + left, model: result.ai ? model : "local fallback", left: result.left.length, ...(result.fresh ? {} : { reason: result.left.length ? "no-free-time" : "nothing-new" as PlanReason }) };
 }
 
 // The plan as a note in the vault (100 - Me/plans/YYYY-MM-DD.md), so it syncs to Obsidian and

@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { askJSON } from "./ask";
-import { addDays } from "./calendar";
-import { goalProgress } from "./coach";
+import { addDays, dayString } from "./calendar";
+import { calendarBusyOrNull, coachTz, goalProgress } from "./coach";
 
 import { readGoals, type Goal } from "./goals";
+import { habitsFor } from "./habits";
 import { addEntry } from "./journal";
 import { lifeContext } from "./life";
 import { recallMemory, recallText } from "./memory";
@@ -234,7 +235,7 @@ export type Scorecard = {
 
 export function scorecard(plan: GoalPlan, today: string, log = readLog()): Scorecard {
   const mine = log.filter((e) => e.goalId === plan.goalId);
-  const last = mine.filter((e) => e.key === OUTCOME).sort((a, z) => a.at.localeCompare(z.at)).pop();
+  const last = mine.filter((e) => e.key === OUTCOME).sort((a, z) => a.day.localeCompare(z.day) || a.at.localeCompare(z.at)).pop(); // latest day, not latest typed
   const start = plan.createdAt.slice(0, 10);
   const span = Math.max(1, Date.parse(`${plan.outcome.by}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`));
   const gone = Math.min(1, Math.max(0, (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / span));
@@ -264,6 +265,25 @@ const scoreText = (s: Scorecard, today: string) => {
   ].join("\n");
 };
 
+// The goals as the mentor sees them, for the Buddy (2026-12-05): each locked plan's scorecard and
+// today's orders with whether they're done. `plans` names the goals it covers.
+export function goalsBrief(today: string): { text: string; plans: string[] } {
+  const log = readLog();
+  const plans = readGoals()
+    .filter((g) => !g.done)
+    .map((g) => readPlanFor(g.id))
+    .filter((p): p is GoalPlan => !!p?.lockedAt);
+  const todos = new Map(listTodos().map((t) => [t.id, t]));
+  const orders = readMentorDay(today)?.orders ?? [];
+  const text = [
+    ...plans.map((p) => scoreText(scorecard(p, today, log), today).replace(/\nThe plan's strategy:[\s\S]*$/, "")),
+    orders.length ? `Today's orders from his mentor:\n${orders.map((o) => `- ${o.title} (${o.minutes} min): ${o.todoId && todos.get(o.todoId)?.done ? "done" : "not done yet"}`).join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { text, plans: plans.map((p) => p.goalTitle) };
+}
+
 // ---- the day's orders -------------------------------------------------------------------------
 
 export function readMentorDay(day: string): MentorDay | null {
@@ -283,23 +303,60 @@ Return JSON: {"note": string, "orders": [{"goalId": string, "title": string, "ho
 - If yesterday's orders weren't done, today's first order is the smallest version of the one he dodged — name that.
 - note: 60–120 words, second person, mentor voice: where he stands against the line (use the numbers given exactly — never compute new ones), the constraint, why these orders. If indicators went unlogged, tell him to log them tonight. No quotes, no emojis, no sign-off.`;
 
+// 2026-12-05: daily orders serve the now and short-term goals. Once one of those has a locked plan, a
+// long-term goal gets the mentor once a month (the 1st), so the far-off never crowds out this week but
+// isn't forgotten. With only long-term plans locked, those keep their daily orders.
+export function plansForDay<T extends { goalId: string }>(plans: T[], goals: Pick<Goal, "id" | "horizon">[], day: string): T[] {
+  const long = new Set(goals.filter((g) => g.horizon === "long").map((g) => g.id));
+  const near = plans.filter((p) => !long.has(p.goalId));
+  return near.length ? plans.filter((p) => !long.has(p.goalId) || day.endsWith("-01")) : plans;
+}
+
+// Minutes of the waking day (08:00–22:00) not taken by fixed calendar events.
+export function freeMinutes(busy: [number, number][], from = 8 * 60, to = 22 * 60): number {
+  const spans = busy.map(([a, b]) => [Math.max(a, from), Math.min(b, to)] as [number, number]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  let taken = 0;
+  let end = from;
+  for (const [a, b] of spans) {
+    if (b <= end) continue;
+    taken += b - Math.max(a, end);
+    end = b;
+  }
+  return to - from - taken;
+}
+
 export async function writeMentorDay(day: string, opts: { useSol?: boolean } = {}): Promise<MentorDay> {
   const goals = readGoals().filter((g) => !g.done);
-  const plans = goals.map((g) => readPlanFor(g.id)).filter((p): p is GoalPlan => !!p?.lockedAt);
-  clearStaleOrders(day, new Set(plans.map((p) => p.goalId)));
-  if (!plans.length) throw new Error("No goal has a plan locked yet — plan one with your mentor on Goals.");
+  const locked = goals.map((g) => readPlanFor(g.id)).filter((p): p is GoalPlan => !!p?.lockedAt);
+  clearStaleOrders(day, new Set(locked.map((p) => p.goalId)));
+  if (!locked.length) throw new Error("No goal has a plan locked yet — plan one with your mentor on Goals.");
+  const plans = plansForDay(locked, goals, day);
+  const isLong = (p: GoalPlan) => goals.find((g) => g.id === p.goalId)?.horizon === "long";
+  // The monthly check-in only exists beside nearer goals; alone, a long-term goal is the day's work.
+  const monthly = locked.some((p) => !isLong(p)) ? plans.filter(isLong) : [];
   const log = readLog();
   const y = addDays(day, -1);
   const yesterday = readMentorDay(y);
   const todos = new Map(listTodos().map((t) => [t.id, t]));
   const minutes = new Map(goalProgress().map((g) => [g.goal.id, g]));
   const notes = await recallMemory(plans.map((p) => p.goalTitle).join(" "), 3).catch(() => []);
+  // 2026-12-05: what the day really has room for, what's already on his list per goal, his habits and
+  // the discipline read, so orders fit the day he has instead of an empty one.
+  const busy = day === dayString(coachTz()) ? await calendarBusyOrNull().catch(() => null) : null;
+  const habits = habitsFor(addDays(day, -1));
+  const read = await import("./discipline").then((m) => m.discipline(day)).catch(() => null);
+  const allTodos = [...todos.values()];
   const input = [
     `Today: ${day}.`,
+    busy ? `Calendar today: ${busy.length} fixed event${busy.length === 1 ? "" : "s"}; about ${freeMinutes(busy)} min free between 08:00 and 22:00 by the calendar (leave room for meals and travel).` : "Calendar today: unknown — keep the orders small.",
+    ...(monthly.length ? [`Today is the monthly check-in for his long-term goal${monthly.length === 1 ? "" : "s"} (${monthly.map((p) => p.goalTitle).join("; ")}): at most one order for them, a small step that keeps them alive.`] : []),
     ...plans.map((p) => {
       const g = minutes.get(p.goalId);
-      return `${scoreText(scorecard(p, day, log), day)}${g ? `\nFocus time this week: ${g.weekMin} min (streak ${g.streak} days).` : ""}`;
+      const open = allTodos.filter((t) => !t.done && t.goalId === p.goalId && t.source !== "mentor").slice(0, 6);
+      return `${scoreText(scorecard(p, day, log), day)}${g ? `\nFocus time this week: ${g.weekMin} min (streak ${g.streak} days).` : ""}${open.length ? `\nAlready on his list for it: ${open.map((t) => `${t.title} (${t.estimateMin} min)`).join("; ")}. Don't order what's already there; build on it.` : ""}`;
     }),
+    ...(habits.length ? [`Habits yesterday: ${habits.map((h) => `${h.habit.title} ${h.done ? "kept" : "missed"} (streak ${h.streak})`).join("; ")}.`] : []),
+    ...(read ? [read.lines.join("\n")] : []),
     yesterday?.orders.length
       ? `Yesterday's orders:\n${yesterday.orders.map((o) => `- ${o.title}: ${o.todoId && todos.get(o.todoId)?.done ? "DONE" : "NOT DONE"}`).join("\n")}`
       : "No orders yesterday.",

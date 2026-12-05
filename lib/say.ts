@@ -1,6 +1,6 @@
 import { syncCalendar } from "./autopilot";
 import { addDays, calendarConnected, createEvent, gcal, replacePlan } from "./calendar";
-import { clockNow, coachNow, coachTz, nextFreeSlot, calendarBusy } from "./coach";
+import { clockNow, coachNow, coachTz, nextFreeSlot, calendarBusyOrNull } from "./coach";
 import { readGoals, writeGoals, type GoalHorizon } from "./goals";
 import { archiveHabit, listHabits, saveHabit } from "./habits";
 import { askJSON } from "./ask";
@@ -64,7 +64,7 @@ He often dictates for minutes at a time, thinking out loud. That is how he plans
 What is NOT an item: feelings, things that already happened, things other people will do, examples, filler, and anything he didn't say. His review screen catches a wrong card, so don't skip real work; but never invent one.
 Rules: resolve relative dates and times from "Now" ("tonight" = today, "at 6" in the evening = 18:00 unless clearly morning). goalId only from the goal list, and only when the item is plainly about that goal (same project or subject) — otherwise null. Titles short and clear, in his language, without filler ("I need to"). Nothing he didn't ask for. If it's not a request for any of these, return {"items": []}.`;
 
-export async function parseSay(text: string, from: "today" | "goals" = "today"): Promise<SayDraft[]> {
+export async function parseSay(text: string, from: "today" | "goals" = "today", dropped?: SayItem[]): Promise<SayDraft[]> {
   const tz = coachTz();
   const today = coachNow().day;
   const goals = readGoals().filter((g) => !g.done);
@@ -77,7 +77,7 @@ export async function parseSay(text: string, from: "today" | "goals" = "today"):
   const out = Array.isArray(fromSol?.items) ? fromSol : await askJSON<{ items: unknown[] }>(SYSTEM, user, { maxTokens: Math.min(6000, 2500 + Math.round(text.length / 2)), temperature: 0.1, good: (o) => Array.isArray(o.items) });
   if (!Array.isArray(out?.items)) throw new Error("Couldn't sort that right now — the models are busy. Your words are safe below.");
   const raw = out.items;
-  return draftItems(raw, cleanItems(raw, today, new Set(goals.map((g) => g.id))), text, open.map((t) => ({ id: t.id, title: t.title })));
+  return draftItems(raw, cleanItems(raw, today, new Set(goals.map((g) => g.id))), text, open.map((t) => ({ id: t.id, title: t.title })), dropped);
 }
 
 // ---- review: grounding, repeats, vagueness --------------------------------------------------------
@@ -105,7 +105,7 @@ const similar = (a: string, b: string) => Math.min(overlap(a, b), overlap(b, a))
 
 // The cleaned items, paired with the model's raw ones by title, kept only when their quote is really
 // in what he said; flagged when they repeat an open task (or each other) or say too little to act on.
-export function draftItems(raw: unknown[], items: SayItem[], said: string, open: { id: string; title: string }[]): SayDraft[] {
+export function draftItems(raw: unknown[], items: SayItem[], said: string, open: { id: string; title: string }[], dropped?: SayItem[]): SayDraft[] {
   const rawByTitle = new Map(raw.map((r) => [str((r as { title?: unknown })?.title), (r ?? {}) as { quote?: unknown; dupOf?: unknown }]));
   const out: SayDraft[] = [];
   for (const item of items) {
@@ -114,7 +114,10 @@ export function draftItems(raw: unknown[], items: SayItem[], said: string, open:
     // Grounded: the quote or the title is mostly words he actually said. Half-grounded ones are offered
     // unticked (a long dictation paraphrases); ones that aren't in his words at all are dropped.
     const grounded = Math.max(quote ? overlap(quote, said) : 0, overlap(item.title, said));
-    if (grounded < 0.3) continue;
+    if (grounded < 0.3) {
+      dropped?.push(item);
+      continue;
+    }
     if (out.some((d) => d.item.kind === item.kind && similar(d.item.title, item.title))) continue;
     const named = typeof r.dupOf === "string" ? open.find((t) => t.id === r.dupOf) : undefined;
     const dup = item.kind === "task" || item.kind === "block" ? (named ?? open.find((t) => similar(item.title, t.title))) : undefined;
@@ -187,7 +190,8 @@ async function clashWith(day: string, start: string, length: number): Promise<st
   const block = fixed.find((b) => hit(Number(b.start.slice(0, 2)) * 60 + Number(b.start.slice(3)), Number(b.end.slice(0, 2)) * 60 + Number(b.end.slice(3))));
   if (block) return `Overlaps "${block.title}" (${block.start}–${block.end}).`;
   if (day !== coachNow().day) return;
-  const busy = await calendarBusy().catch(() => []);
+  const busy = await calendarBusyOrNull().catch(() => null);
+  if (!busy) return "Couldn't read your calendar to check this time.";
   if (busy.some(([a, b]) => hit(a, b))) return "Overlaps something on your calendar at that time.";
 }
 
@@ -202,6 +206,7 @@ async function syncDay(day: string): Promise<string | undefined> {
   }
 }
 
+const norm = (s: string) => content(s).join(" ");
 const fmtDay = (day: string, today: string) => (day === today ? "today" : day === addDays(today, 1) ? "tomorrow" : day);
 
 export async function applySay(items: SayItem[]): Promise<SayResult[]> {
@@ -210,6 +215,11 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
   for (const it of items) {
     try {
       if (it.kind === "task") {
+        const twin = listTodos().find((x) => !x.done && x.day === it.day && norm(x.title) === norm(it.title));
+        if (twin) {
+          out.push({ kind: "task", label: `Task · ${twin.title} (already on your list)`, warn: "You already had this one open — kept the one you had." });
+          continue;
+        }
         const t = addTodo({ title: it.title, day: it.day, estimateMin: it.estimateMin, priority: it.priority, due: it.due, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" });
         out.push({ kind: "task", label: `Task · ${t.title}${it.day !== today ? ` · ${fmtDay(it.day, today)}` : ""}`, undo: { kind: "task", id: t.id } });
       } else if (it.kind === "block") {
@@ -220,7 +230,14 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
             out.push({ kind: "task", label: `Task · ${t.title} · ${fmtDay(it.day, today)} (no time given)`, undo: { kind: "task", id: t.id } });
             continue;
           }
-          start = nextFreeSlot(it.length, new Date(), await calendarBusy().catch(() => [])) ?? undefined;
+          const busy = await calendarBusyOrNull().catch(() => null);
+          if (!busy) {
+            // Unknown is not free: keep it as a task for today and let him (or the next re-plan) place it.
+            const t = addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" });
+            out.push({ kind: "task", label: `Task · ${t.title} (no time yet)`, undo: { kind: "task", id: t.id }, warn: "Couldn't read your calendar, so it isn't placed yet — say a time or tap Fit my day." });
+            continue;
+          }
+          start = nextFreeSlot(it.length, new Date(), busy) ?? undefined;
           if (!start) {
             out.push({ kind: "block", label: `Block · ${it.title}`, error: "No free time left today — say a time." });
             continue;
@@ -230,7 +247,13 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
         const task = it.notes || it.steps?.length ? addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" }) : undefined;
         // A time he named is his: pinned, so re-plans flow around it. A clash is said, not silently fixed.
         const warn = it.start ? await clashWith(it.day, start, it.length) : undefined;
-        const b = addBlock(it.day, { start, length: it.length, title: it.title, goalId: it.goalId, taskId: task?.id, kind: it.goalId ? "focus" : "task", pinned: !!it.start });
+        let b: ReturnType<typeof addBlock>;
+        try {
+          b = addBlock(it.day, { start, length: it.length, title: it.title, goalId: it.goalId, taskId: task?.id, kind: it.goalId ? "focus" : "task", pinned: !!it.start });
+        } catch (e) {
+          if (task) removeTodo(task.id); // both or neither
+          throw e;
+        }
         const calErr = await syncDay(it.day);
         out.push({ kind: "block", label: `Block · ${b.start}–${b.end} ${b.title}${it.day !== today ? ` · ${fmtDay(it.day, today)}` : ""}`, undo: { kind: "block", id: b.id, day: it.day, taskId: task?.id }, error: calErr, warn });
       } else if (it.kind === "event") {

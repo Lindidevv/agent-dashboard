@@ -396,6 +396,7 @@ export function RoomView({ initial, repos = [], seats = [] }: { initial: Room; r
     if (!live) return;
     let stop = false;
     const t = setInterval(async () => {
+      if (document.hidden) return; // nothing polled while the tab is hidden
       const res = await fetch(`/api/rooms/${initial.id}`, { cache: "no-store" }).catch(() => null);
       const b = (await res?.json().catch(() => null)) as { room?: Room } | null;
       if (!stop && b?.room) setRoom(b.room);

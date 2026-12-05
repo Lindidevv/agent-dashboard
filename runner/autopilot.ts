@@ -46,7 +46,22 @@ export function autopilotTick(minute: string) {
     const t = st().tries.get(key) ?? { n: 0, last: 0 };
     // Out of time or out of tries: record that it gave up, so the briefing goes ahead without it.
     if (late > 180 || t.n >= 3) {
-      if (!settled(prev)) markStep(day, step, { ...(prev ?? { at: new Date().toISOString() }), summary: prev?.summary || (late > 180 ? "Missed — the runner wasn't up in time." : "Gave up after 3 tries."), failed: false, skipped: prev?.skipped ?? "gave-up" });
+      if (!settled(prev)) {
+        const summary = prev?.summary || (late > 180 ? "Missed — the runner wasn't up in time." : "Gave up after 3 tries.");
+        markStep(day, step, { ...(prev ?? { at: new Date().toISOString() }), summary, failed: false, skipped: prev?.skipped ?? "gave-up" });
+        // He hears about it once, with the reason and a way to fix it, instead of finding an empty day.
+        if (step !== "evening")
+          void notify({
+            key: `coach:autopilot-failed:${day}:${step}`,
+            kind: "coach",
+            title: step === "morning" ? "I couldn't plan your day" : "I couldn't re-plan your afternoon",
+            body: summary,
+            push: { title: step === "morning" ? "Your day isn't planned" : "Afternoon not re-planned", body: `${summary.slice(0, 120)} Tap to plan it yourself.` },
+            href: "/calendar",
+            priority: 3,
+            expiresAt: new Date(Date.now() + 6 * 3600_000).toISOString(),
+          }).catch((e) => log("notify", e instanceof Error ? e.message : e));
+      }
       else if (prev?.calendarPending) markStep(day, step, { ...prev, calendarPending: false });
       continue;
     }

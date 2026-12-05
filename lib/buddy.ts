@@ -3,6 +3,7 @@ import path from "node:path";
 import { mirror, mirrorText, patterns } from "./accountability";
 import { ACTIONS_SPEC, cleanActions, dayContext, type AssistantAction } from "./assistant";
 import { addDays } from "./calendar";
+import { applyCommitments, commitmentsText, openCommitments } from "./commitments";
 import { coachNow, readRecap } from "./coach";
 
 import { discipline } from "./discipline";
@@ -19,7 +20,7 @@ import { dataDir } from "./tenant";
 // (Groq, then Nemotron); every night Sol rewrites data/buddy/profile.md ("what I know about Lind")
 // from the journal, this thread and the recaps (runner/buddy.ts), and every reply reads it.
 
-export type BuddyTurn = { role: "lind" | "buddy"; text: string; at: string; voice?: boolean; actions?: (AssistantAction & { label: string })[] };
+export type BuddyTurn = { role: "lind" | "buddy"; text: string; at: string; voice?: boolean; actions?: (AssistantAction & { label: string })[]; sources?: string[] };
 
 const dir = () => path.join(dataDir(), "buddy");
 const threadFile = () => path.join(dir(), "thread.json");
@@ -79,26 +80,70 @@ function recapBlock(today: string): string {
   );
 }
 
-export async function buddyReply(message: string, voice = false): Promise<BuddyTurn> {
-  const today = coachNow().day;
-  const history = readThread().slice(-16);
-  const system = `${BUDDY_VOICE}
-Keep it under ~150 words unless he asks for more. When something concrete would help, propose an action.
-Return JSON: {"reply": "<markdown>", "actions": [ ... ]}.
-${ACTIONS_SPEC}`;
-  const user = [
-    `Where he says he is right now, in his own words (this beats your notes):\n${readStage().text || "(he hasn't written it yet)"}`,
-    `What you know about Lind (your notes, updated nightly):\n${readProfile().text || "(nothing yet — learn as you go)"}`,
-    `His journal, last 7 days:\n${journalBlock(today)}`,
+const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const clipTo = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+// The context every reply reads (2026-12-05), the same pack for Groq and Nemotron and capped so the
+// fast model never gets a request too big to take, plus the plain list of what it drew on, shown
+// under the reply so he can trust it or correct it.
+export async function buddyContext(message: string, today: string, voice = false): Promise<{ user: string; sources: string[] }> {
+  const { goalsBrief } = await import("./mentor"); // mentor → life → buddy: load it when used
+  const goals = (() => {
+    try {
+      return goalsBrief(today);
+    } catch {
+      return { text: "", plans: [] as string[] };
+    }
+  })();
+  const promises = openCommitments(today);
+  const journal = journalBlock(today);
+  const hits = await recallMemory(message, 4).catch(() => []);
+  const profile = readProfile().text;
+  const fixed = [
+    `Where he says he is right now, in his own words (this beats your notes):\n${clipTo(readStage().text || "(he hasn't written it yet)", 2500)}`,
+    `What you know about Lind (your notes, updated nightly):\n${clipTo(profile || "(nothing yet — learn as you go)", 4000)}`,
+    `His goals as his mentor tracks them (locked plans, this week's numbers, today's orders). Use these numbers exactly; never compute new ones:\n${clipTo(goals.text || "(no locked plan yet)", 5000)}`,
+    `Things he told you he'd do. Follow up on what's due or overdue — ask how it went, once, kindly; don't nag about the rest:\n${commitmentsText(promises, today) || "(none open)"}`,
+    `His journal, last 7 days:\n${clipTo(journal, 6000)}`,
     `Recent day scores:\n${recapBlock(today)}`,
-    `Today, live:\n${await dayContext()}`,
+    `Today, live:\n${clipTo(await dayContext(), 4000)}`,
     // v5.4: how locked in he is, from the record — read it before you answer how he's doing.
     `Is he locked in? (from his blocks, habits, streak, goals and journal moods):\n${discipline(today).lines.join("\n")}`,
-    `From his memory (notes, chats, exports) about what he just said — cite it when it helps ("in your notes from…"):\n${recallText(await recallMemory(message, 4).catch(() => [])) || "(nothing relevant)"}`,
-    `Your conversation so far:\n${history.map((h) => `${h.role === "lind" ? "Lind" : "You"} (${h.at.slice(0, 10)}): ${h.text.slice(0, 800)}`).join("\n") || "(this is your first chat)"}`,
-    `Lind${voice ? " (spoken)" : ""}: ${message}`,
-  ].join("\n\n");
-  let out = await groqJSON<{ reply: string; actions: unknown[] }>(system, user, 0.6, { maxTokens: 1000, timeoutMs: 30_000 }).catch(() => null);
+    `From his memory (notes, chats, exports) about what he just said — cite it when it helps ("in your notes from…"):\n${clipTo(recallText(hits) || "(nothing relevant)", 3000)}`,
+  ];
+  const last = `Lind${voice ? " (spoken)" : ""}: ${clipTo(message, 6000)}`;
+  // The conversation fills what's left of the budget, newest turns first.
+  const room = 36_000 - fixed.join("\n\n").length - last.length;
+  const turns: string[] = [];
+  let used = 0;
+  for (const h of readThread().slice(-16).reverse()) {
+    const line = `${h.role === "lind" ? "Lind" : "You"} (${h.at.slice(0, 10)}): ${h.text.slice(0, 800)}`;
+    if (used + line.length > room) break;
+    turns.unshift(line);
+    used += line.length + 1;
+  }
+  const user = [...fixed, `Your conversation so far:\n${turns.join("\n") || "(this is your first chat)"}`, last].join("\n\n");
+  const days = [...journal.matchAll(/^(\d{4}-\d{2}-\d{2}):$/gm)].map((m) => shortDay(m[1]));
+  const sources = [
+    ...(profile ? ["my notes on you"] : []),
+    ...goals.plans.map((t) => `your plan for ${t}`),
+    ...(promises.length ? ["what you said you'd do"] : []),
+    ...(days.length ? [`your journal (${days.slice(0, 3).join(", ")})`] : []),
+    ...hits.map((h) => `${h.kind === "obsidian" ? "Obsidian" : h.kind}: ${clipTo(h.title, 50)}`),
+  ];
+  return { user, sources };
+}
+
+export async function buddyReply(message: string, voice = false): Promise<BuddyTurn> {
+  const today = coachNow().day;
+  const system = `${BUDDY_VOICE}
+Keep it under ~150 words unless he asks for more. When something concrete would help, propose an action.
+Return JSON: {"reply": "<markdown>", "actions": [ ... ], "commitments": [{"text": string, "by": "YYYY-MM-DD" | null}], "kept": [string]}.
+- commitments: only things HE says in this message he will do ("I'll send the proposal Friday"), in his words, with the date if he gave one (today is ${today}). Plans you suggest don't count. Usually empty.
+- kept: ids from "Things he told you he'd do" that this message says he did. Usually empty.
+${ACTIONS_SPEC}`;
+  const { user, sources } = await buddyContext(message, today, voice);
+  let out = await groqJSON<{ reply: string; actions: unknown[]; commitments?: unknown; kept?: unknown }>(system, user, 0.6, { maxTokens: 1000, timeoutMs: 30_000 }).catch(() => null);
   if (!out?.reply && nvidiaReady()) {
     const raw = await nemotron(`${system}\nReturn ONLY the JSON object.`, user, { maxTokens: 1300, temperature: 0.6 }).catch(() => "");
     const m = raw.match(/\{[\s\S]*\}/);
@@ -108,10 +153,18 @@ ${ACTIONS_SPEC}`;
       out = null;
     }
   }
+  if (out?.reply) {
+    try {
+      applyCommitments(out.commitments, out.kept);
+    } catch {
+      // Keeping track is a bonus; the reply still goes out.
+    }
+  }
   return {
     role: "buddy",
     text: out?.reply?.trim() || "I'm here — the models are busy for a second. Say that again in a minute?",
     actions: cleanActions(out?.actions),
+    ...(out?.reply && sources.length ? { sources } : {}),
     at: new Date().toISOString(),
   };
 }

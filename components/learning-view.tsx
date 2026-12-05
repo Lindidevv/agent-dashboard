@@ -62,7 +62,7 @@ export function LearningView({ overview: initial, topics, session, terms, tab }:
   const pending = counts.pending > 0 || items.some((i) => i.learning?.reading);
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(() => void load(), 5000);
+    const t = setInterval(() => !document.hidden && void load(), 5000);
     return () => clearInterval(t);
   }, [pending, load]);
 
@@ -342,7 +342,7 @@ function Practice({ items, picked, onSources }: { items: LearningItem[]; picked:
           })}
         </div>
         <p className="mt-3 max-w-prose text-[14.5px] text-muted">{about.blurb}</p>
-        {mode === "goal" && <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="e.g. Explain transformer attention from scratch" aria-label="Learning goal" className="bare-field mt-3 h-11 w-full rounded-[11px] border border-line bg-black/30 px-3.5 text-[16px] placeholder:text-faint focus:border-line-hi focus:outline-none" />}
+        {mode === "goal" && <input type="text" autoComplete="off" enterKeyHint="go" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="e.g. Explain transformer attention from scratch" aria-label="Learning goal" className="bare-field mt-3 h-11 w-full rounded-[11px] border border-line bg-black/30 px-3.5 text-[16px] placeholder:text-faint focus:border-line-hi focus:outline-none" />}
         <p className="tnum mt-3 text-[13.5px] text-muted">
           {picked.length ? `${picked.length} picked sources` : `All ${study.length} sources in Study`} ·{" "}
           <button onClick={onSources} className="min-h-9 underline underline-offset-2 hover:text-text">

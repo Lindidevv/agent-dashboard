@@ -5,6 +5,7 @@ import { googleToken, listAccounts } from "./accounts";
 import { tryFileLease } from "./async-file-lease";
 import { dataDir, isOwner, perTenant, userTz } from "./tenant";
 import { icsConnected, icsEvents } from "./ics";
+import { readSubscriptions } from "./notifications";
 
 // Google Calendar for the day's agenda and add-by-voice (developers.google.com/workspace/calendar/api/v3).
 // The refresh token comes from handoff/google-auth.mjs on Lind's PC, which posts it to
@@ -115,6 +116,7 @@ export function addDays(day: string, n: number) {
 
 type GEvent = {
   id: string;
+  reminders?: { useDefault?: boolean; overrides?: { method: string; minutes: number }[] };
   extendedProperties?: { private?: Record<string, string> };
   status?: string;
   summary?: string;
@@ -263,7 +265,10 @@ async function insertBlock(day: string, b: PlanBlock, tz: string, existing?: GEv
   const description = b.taskId
     ? `Task time block · reserve time for work; complete the task separately.\nTask: ${b.taskId}\nhttps://agents.383ks.com/calendar`
     : `${b.kind === "break" ? "Break" : b.kind === "routine" ? "Routine" : "Focus time"} · planned on agents.383ks.com`;
+  // One ping per block: the Coach's push when a phone is subscribed, Google's popups only when none is.
+  const popups = b.kind === "break" || readSubscriptions().length ? [] : [{ method: "popup", minutes: 10 }, { method: "popup", minutes: 0 }];
   if (existing && existing.summary === b.title && existing.description === description &&
+      (existing.reminders?.overrides?.length ?? 0) === popups.length &&
       existing.start?.dateTime?.slice(0, 16) === `${day}T${b.start}` && existing.end?.dateTime?.slice(0, 16) === `${endDay}T${b.end}` &&
       (existing.extendedProperties?.private?.taskId || undefined) === b.taskId) return;
   await gcal(existing ? `/calendars/primary/events/${encodeURIComponent(existing.id)}` : "/calendars/primary/events", {
@@ -272,7 +277,7 @@ async function insertBlock(day: string, b: PlanBlock, tz: string, existing?: GEv
       summary: b.title, colorId: PLAN_COLOR[b.kind] ?? "9", description,
       start: { dateTime: `${day}T${b.start}:00`, timeZone: tz },
       end: { dateTime: `${endDay}T${b.end}:00`, timeZone: tz },
-      reminders: { useDefault: false, overrides: b.kind === "break" ? [] : [{ method: "popup", minutes: 10 }, { method: "popup", minutes: 0 }] },
+      reminders: { useDefault: false, overrides: popups },
       extendedProperties: { private: { [PLAN_KEY]: day, blockId: b.blockId, taskId: b.taskId ?? "" } },
     }),
   });

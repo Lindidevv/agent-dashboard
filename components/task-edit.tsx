@@ -3,7 +3,7 @@
 import { Flag, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import type { Todo } from "@/lib/todos";
-import { cn } from "@/lib/utils";
+import { cn, finePointer } from "@/lib/utils";
 
 // Edit a task (v5.4, Lind: "edit the task and the colour of the importance"): title, notes, how
 // important (the colour it carries on Today), which day, the deadline, the estimate and the goal it
@@ -64,7 +64,7 @@ export function TaskEdit({ task, goals, onSaved, onCancel }: { task: EditableTas
     <form onSubmit={(e) => void save(e)} className="flex flex-col gap-3">
       <label className="flex flex-col gap-1.5">
         <span className="text-[12px] text-muted">Task</span>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className={field} autoFocus />
+        <input type="text" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} className={field} autoFocus={finePointer()} />
       </label>
 
       <div role="radiogroup" aria-label="How important" className="flex flex-col gap-1.5">

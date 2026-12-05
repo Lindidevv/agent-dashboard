@@ -154,13 +154,14 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
                         <Check className="h-3.5 w-3.5" /> {applied[key]}
                       </span>
                     ) : (
-                      <button key={key} onClick={() => void apply(key, a)} disabled={!!busy} className="flex h-8 items-center gap-1.5 rounded-full border border-hermes/35 bg-hermes/10 px-3 text-[12.5px] hover:bg-hermes/20 disabled:opacity-50">
+                      <button key={key} onClick={() => void apply(key, a)} disabled={!!busy} className="hit press flex h-8 items-center gap-1.5 rounded-full border border-hermes/35 bg-hermes/10 px-3 text-[12.5px] hover:bg-hermes/20 disabled:opacity-50">
                         {busy === key ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-hermes" />} {a.label}
                       </button>
                     );
                   })}
                 </div>
               )}
+              {t.role === "buddy" && !!t.sources?.length && <p className="mt-1.5 text-[11.5px] leading-snug text-faint">Used: {t.sources.join(" · ")}</p>}
               <p className={cn("mt-1 font-mono text-[10px] text-faint", t.role === "lind" && "text-right")}>{timeOf(t.at)}</p>
             </div>
           ))}
@@ -174,7 +175,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
         {thread.length < 4 && (
           <div className="flex flex-wrap gap-1.5 border-t border-line px-4 pt-3">
             {QUICK.map((q) => (
-              <button key={q} onClick={() => void send(q)} className="h-8 rounded-full border border-line px-3 text-[12.5px] text-muted hover:border-line-hi hover:text-text">
+              <button key={q} onClick={() => void send(q)} className="hit press h-8 rounded-full border border-line px-3 text-[12.5px] text-muted hover:border-line-hi hover:text-text">
                 {q}
               </button>
             ))}
@@ -309,7 +310,7 @@ function Journal({ initial, focus }: { initial: JournalDay; focus: boolean }) {
             {e.source === "buddy" && <span className="mr-1.5 font-mono text-[10.5px] tracking-[0.1em] text-faint uppercase">To Buddy</span>}
             {e.text}
           </p>
-          <button onClick={() => void remove(e)} aria-label="Delete entry" className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-faint opacity-0 group-hover:opacity-100 hover:text-bad focus:opacity-100">
+          <button onClick={() => void remove(e)} aria-label="Delete entry" className="hit grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-faint hover:text-bad focus:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -317,7 +318,7 @@ function Journal({ initial, focus }: { initial: JournalDay; focus: boolean }) {
       <div className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="How was today?">
           {MOODS.map((m) => (
-            <button key={m.v} role="radio" aria-checked={mood === m.v} onClick={() => setMood(mood === m.v ? null : m.v)} className={cn("flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors", mood === m.v ? "border-white/30 bg-white/10 text-text" : "border-line text-muted hover:text-text")}>
+            <button key={m.v} role="radio" aria-checked={mood === m.v} onClick={() => setMood(mood === m.v ? null : m.v)} className={cn("hit press flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors", mood === m.v ? "border-white/30 bg-white/10 text-text" : "border-line text-muted hover:text-text")}>
               <span className="h-2 w-2 rounded-full" style={{ background: m.hue }} /> {m.label}
             </button>
           ))}

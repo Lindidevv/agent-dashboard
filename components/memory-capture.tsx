@@ -170,7 +170,7 @@ export function CaptureDock({ onAdded }: { onAdded: (it: LibraryItem) => void })
             <li key={p.key} className="land relative h-20 w-20 shrink-0 overflow-hidden rounded-[12px] border border-line bg-white/[0.03]">
               {p.url && p.file.type.startsWith("image/") ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={p.url} alt="" className="h-full w-full object-cover" />
+                <img src={p.url} alt="" width={80} height={80} className="h-full w-full object-cover" />
               ) : p.url ? (
                 <video src={p.url} muted className="h-full w-full object-cover" />
               ) : (

@@ -1,16 +1,21 @@
 "use client";
 
 import { Bot, CalendarDays, ChevronRight, Globe, GraduationCap, HeartHandshake, House, Inbox, LayoutGrid, MessageSquare, Mic, ScanFace, Search, Settings, Sparkles, Swords, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AgentLogo } from "@/components/agent-logo";
 import { FocusBar } from "@/components/coach";
-import { CommandPalette, openPalette } from "@/components/command-palette";
-import { Composer } from "@/components/composer";
 import { NebulaCard, Orb } from "@/components/orb";
-import { ReckoningGate } from "@/components/reckoning-gate";
-import { VoiceMode } from "@/components/voice-mode";
+// Loaded after the page is up (palette, reckoning) or when first opened (voice, composer), so every
+// page's first load doesn't carry them.
+const CommandPalette = dynamic(() => import("@/components/command-palette").then((m) => m.CommandPalette), { ssr: false });
+const ReckoningGate = dynamic(() => import("@/components/reckoning-gate").then((m) => m.ReckoningGate), { ssr: false });
+const VoiceMode = dynamic(() => import("@/components/voice-mode").then((m) => m.VoiceMode), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
+const Composer = dynamic(() => import("@/components/composer").then((m) => m.Composer), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
+// The same event command-palette listens for (its OPEN_PALETTE), without pulling the palette in.
+const openPalette = () => window.dispatchEvent(new Event("agentic:open-palette"));
 import { AGENT_HEX, AGENT_LABELS, type AgentKey } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +58,9 @@ function useSystem(enabled: boolean) {
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
+      clearTimeout(timer);
+      // Nothing is polled while the tab is hidden; coming back refreshes at once.
+      if (document.hidden) return;
       const b = await fetch("/api/inbox?count=1", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
@@ -61,10 +69,13 @@ function useSystem(enabled: boolean) {
       setS(next);
       timer = setTimeout(load, next.working.length ? 10_000 : 60_000);
     };
+    const onVisible = () => !document.hidden && void load();
+    document.addEventListener("visibilitychange", onVisible);
     void load();
     return () => {
       stop = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [enabled]);
   return s;

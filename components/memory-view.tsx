@@ -26,6 +26,7 @@ const KINDS: { kind: SourceKind; label: string; sub: string; icon: typeof Brain 
   { kind: "notes", label: "Claude notes", sub: "memory synced from the PC", icon: FileText },
   { kind: "linear", label: "Linear", sub: "recent issues", icon: ListTodo },
   { kind: "mail", label: "Email", sub: "last 7 days of Gmail", icon: Mail },
+  { kind: "learning", label: "Learning", sub: "key points and concepts from what you studied", icon: GraduationCap },
 ];
 const META = Object.fromEntries(KINDS.map((k) => [k.kind, k])) as Record<SourceKind, (typeof KINDS)[number]>;
 
@@ -63,6 +64,7 @@ export function MemoryView({ stats, items: initialItems, sections: initialSectio
   useEffect(() => {
     if (!pending) return;
     const t = setInterval(async () => {
+      if (document.hidden) return; // nothing polled while the tab is hidden
       const b = await fetch("/api/memory/items", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
@@ -198,7 +200,7 @@ export function MemoryView({ stats, items: initialItems, sections: initialSectio
               }}
             >
               <Search className="h-3.5 w-3.5 shrink-0 text-faint" aria-hidden />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a memory… (Enter to ask)" aria-label="Find a memory" className="bare-field min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-faint focus:outline-none" />
+              <input type="search" autoComplete="off" enterKeyHint="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a memory… (Enter to ask)" aria-label="Find a memory" className="bare-field min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-faint focus:outline-none" />
             </form>
             <span className="tnum hidden font-mono text-[11px] text-faint xl:inline">{visibleNodes.length.toLocaleString("en")} nodes</span>
           </div>

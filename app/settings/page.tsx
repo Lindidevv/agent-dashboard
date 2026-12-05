@@ -17,6 +17,7 @@ import { ObsidianConnect } from "@/components/obsidian-connect";
 import { DangerZone, PasswordForm, ProfileForm } from "@/components/account-settings";
 import { People } from "@/components/people";
 import { currentTenant } from "@/lib/tenant";
+import { swr } from "@/lib/swr";
 import { findUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +78,10 @@ function AccountSettings() {
 
 async function SettingsPage() {
   if (!currentTenant().owner) return AccountSettings(); // called, not rendered later: it reads the user's data now
-  const repos = await listRepos().catch(() => []);
+  const [repos, mainEmail] = await Promise.all([
+    swr("repos", () => listRepos(), [] as Awaited<ReturnType<typeof listRepos>>, { ttlMs: 5 * 60_000 }),
+    swr("primary-email", () => primaryEmail(), null as string | null, { ttlMs: 60 * 60_000 }),
+  ]);
   const hb = readHeartbeat();
   const alive = !!hb.at && Date.now() - new Date(hb.at).getTime() < 60_000;
   const connected = CONNECTIONS.filter((c) => !!process.env[c.env]).length;
@@ -101,7 +105,7 @@ async function SettingsPage() {
 
       <SectionTitle right="mail + calendar, merged into the Inbox and Today">Email accounts</SectionTitle>
       <div className="mb-8">
-        <MailAccounts initial={publicAccounts()} outlookReady={!!outlookClientId()} mainEmail={await primaryEmail()} />
+        <MailAccounts initial={publicAccounts()} outlookReady={!!outlookClientId()} mainEmail={mainEmail} />
       </div>
 
       <SectionTitle>System</SectionTitle>

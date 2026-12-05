@@ -158,7 +158,7 @@ export function RoomLauncher({ agents, repos, judgeModel, seats = [], initialTas
                   onClick={() => tap(a.agent)}
                   aria-pressed={on}
                   className={cn(
-                    "relative flex min-h-[132px] flex-col items-start gap-3 rounded-[14px] border p-3 text-left transition-all duration-200",
+                    "relative flex min-h-[132px] flex-col items-start gap-3 rounded-[14px] border p-3 text-left transition-[background-color,border-color,box-shadow,opacity,transform] duration-200",
                     on ? "border-transparent bg-white/[0.05]" : "border-line bg-black/20 hover:bg-white/[0.03]",
                     !a.ready && "opacity-50",
                   )}
@@ -206,7 +206,7 @@ export function RoomLauncher({ agents, repos, judgeModel, seats = [], initialTas
                       onClick={() => setCouncil((c) => (on ? c.filter((x) => x !== s.key) : c.length + chosen.length >= 7 ? c : [...c, s.key]))}
                       aria-pressed={on}
                       title={s.question}
-                      className={cn("press relative flex items-start gap-2.5 rounded-[12px] border p-2.5 text-left transition-all duration-200", on ? "border-transparent bg-white/[0.05]" : "border-line bg-black/20 hover:bg-white/[0.03]")}
+                      className={cn("press relative flex items-start gap-2.5 rounded-[12px] border p-2.5 text-left transition-[background-color,border-color,box-shadow,opacity,transform] duration-200", on ? "border-transparent bg-white/[0.05]" : "border-line bg-black/20 hover:bg-white/[0.03]")}
                       style={on ? { boxShadow: `0 0 0 1px ${s.color} inset, 0 10px 26px -16px ${s.color}` } : undefined}
                     >
                       <SeatBadge seat={s} size="md" active={on} />

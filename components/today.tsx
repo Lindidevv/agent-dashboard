@@ -306,7 +306,7 @@ export function CaptureBar() {
           </div>
           {ev && (
             <>
-              <input value={ev.title} onChange={(e) => setEv({ title: e.target.value })} aria-label="Title" className={`${field} w-full`} />
+              <input type="text" autoComplete="off" value={ev.title} onChange={(e) => setEv({ title: e.target.value })} aria-label="Title" className={`${field} w-full`} />
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input type="date" value={ev.date} onChange={(e) => setEv({ date: e.target.value })} aria-label="Date" className={field} />
                 {!ev.allDay && (
@@ -330,7 +330,7 @@ export function CaptureBar() {
           )}
           {tk && (
             <>
-              <input value={tk.title} onChange={(e) => setTk({ title: e.target.value })} aria-label="Task" className={`${field} w-full`} />
+              <input type="text" autoComplete="off" value={tk.title} onChange={(e) => setTk({ title: e.target.value })} aria-label="Task" className={`${field} w-full`} />
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input type="date" value={tk.date ?? ""} onChange={(e) => setTk({ date: e.target.value || undefined, time: e.target.value ? tk.time : undefined })} aria-label="Due date" className={field} />
                 {tk.date && <input type="time" value={tk.time ?? ""} onChange={(e) => setTk({ time: e.target.value || undefined })} aria-label="Due time" className={field} />}

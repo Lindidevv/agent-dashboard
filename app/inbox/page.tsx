@@ -92,6 +92,11 @@ async function InboxPage({ searchParams }: { searchParams: Promise<{ k?: string 
           {isMail ? (
             <Panel className="overflow-hidden">
               {mail.error && <p className="border-b border-line px-4 py-2.5 text-xs text-bad">Gmail: {mail.error}</p>}
+              {!!mail.more && (
+                <p className="border-b border-line px-4 py-2.5 text-xs text-faint">
+                  Showing the newest {mail.messages.filter((m) => !m.account).length} Gmail messages from this week; about {mail.more} older ones aren&apos;t loaded here.
+                </p>
+              )}
               <MailList messages={shownMail} piles={piles} labels={labels} empty={pile ? `Nothing in ${labels[pile] ?? "this pile"}.` : "No email from the last 7 days."} />
             </Panel>
           ) : (

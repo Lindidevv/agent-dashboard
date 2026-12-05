@@ -13,6 +13,7 @@ let cache: { at: number; repos: RepoInfo[] } | null = null;
 export async function listRepos(): Promise<RepoInfo[]> {
   if (cache && Date.now() - cache.at < 5 * 60_000) return cache.repos;
   const res = await fetch("https://api.github.com/user/repos?per_page=100&sort=pushed", {
+    signal: AbortSignal.timeout(20_000),
     headers: {
       Authorization: `Bearer ${githubToken()}`,
       Accept: "application/vnd.github+json",

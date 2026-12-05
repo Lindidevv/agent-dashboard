@@ -9,7 +9,7 @@ import { activeBlocks, readPlan } from "../lib/plan-store";
 import { assistantTick, eveningNote } from "./assistant";
 import { autopilotTick, stepSettled } from "./autopilot";
 import { buddyTick } from "./buddy";
-import { notify, sweepNotices } from "./notify";
+import { notify, retryUnsent, sweepNotices } from "./notify";
 import { perTenant, tenantId } from "../lib/tenant";
 
 // The Coach, runner side (Lind chose "Coach", 2026-10-31): a push when a block starts, a nudge when
@@ -24,7 +24,7 @@ const PLAN_REMINDER = () => process.env.COACH_PLAN_AT ?? "08:15";
 const RECAP_AT = () => process.env.COACH_RECAP_AT ?? "21:30";
 const PUSH_AT = () => process.env.GOGGINS_AT ?? "07:40";
 // One copy per account (the runner runs every user's jobs in turn).
-const st = perTenant(() => ({ pushTried: new Map<string, number>(), lastMinute: "", busy: false, busySince: 0 }));
+const st = perTenant(() => ({ pushTried: new Map<string, number>(), lastMinute: "", busy: false, busySince: 0, pushing: false }));
 // A run that never finishes (a request that hangs) used to keep `busy` set forever: from 2026-12-01 the
 // owner's coach, Autopilot and briefings all stopped while other accounts went on. Past this, let go.
 const STUCK_MS = 20 * 60_000;
@@ -49,6 +49,25 @@ export function coachTick() {
     .finally(() => {
       if (st().busySince === since) st().busy = false;
     });
+}
+
+async function morningPush(day: string) {
+  try {
+    const p = await writePush(day);
+    await notify({
+      key: `coach:goggins:${day}`,
+      kind: "coach",
+      title: p.title,
+      body: p.text.slice(0, 280),
+      push: { title: p.title, body: `${p.text.replace(/\s+/g, " ").slice(0, 150)}…` },
+      href: "/mirror#push",
+      priority: 3,
+      expiresAt: new Date(Date.now() + 10 * 3600_000).toISOString(),
+    });
+    log("push", day, p.model);
+  } catch (e) {
+    log("push failed", e instanceof Error ? e.message : e);
+  }
 }
 
 async function run(tz: string, minute: string) {
@@ -82,30 +101,22 @@ async function run(tz: string, minute: string) {
     if (sent) log(m.kind, b.id);
   }
 
-  // The morning push, once Autopilot's morning step has settled (or by 09:00 regardless).
-  if (minute >= PUSH_AT() && minute < "12:00" && !readPush(day) && (stepSettled(day, "morning") || minute >= "09:00")) {
+  // The morning push, once Autopilot's morning step has settled (or by 09:00 regardless). It runs on its
+  // own: writing it can take a slow model a while, and the rest of the minute (Autopilot, the assistant,
+  // Buddy, reminders) must not wait for it.
+  if (!st().pushing && minute >= PUSH_AT() && minute < "12:00" && !readPush(day) && (stepSettled(day, "morning") || minute >= "09:00")) {
     const tries = st().pushTried.get(day) ?? 0;
     if (tries < 3 && (tries === 0 || minute.endsWith("0"))) {
       st().pushTried.set(day, tries + 1);
-      try {
-        const p = await writePush(day);
-        await notify({
-          key: `coach:goggins:${day}`,
-          kind: "coach",
-          title: p.title,
-          body: p.text.slice(0, 280),
-          push: { title: p.title, body: `${p.text.replace(/\s+/g, " ").slice(0, 150)}…` },
-          href: "/mirror#push",
-          priority: 3,
-          expiresAt: new Date(Date.now() + 10 * 3600_000).toISOString(),
-        });
-        log("push", day, p.model);
-      } catch (e) {
-        log("push failed", e instanceof Error ? e.message : e);
-      }
+      const mine = st();
+      mine.pushing = true;
+      void morningPush(day).finally(() => {
+        mine.pushing = false;
+      });
     }
   }
 
+  await retryUnsent().catch((e) => log("retry", e instanceof Error ? e.message : e));
   autopilotTick(minute);
   await assistantTick(minute).catch((e) => log("assistant", e instanceof Error ? e.message : e));
   await buddyTick(minute).catch((e) => log("buddy", e instanceof Error ? e.message : e));

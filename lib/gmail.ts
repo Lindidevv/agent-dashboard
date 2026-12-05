@@ -57,7 +57,7 @@ const write = (name: string, v: unknown) => {
 export { gmailConnected };
 // Mail is worth fetching when the main Gmail or any extra account is connected.
 export const mailConnected = () => gmailConnected() || listAccounts().length > 0;
-export const readMail = () => json<{ at?: string; messages: Mail[]; error?: string }>("messages.json", { messages: [] });
+export const readMail = () => json<{ at?: string; messages: Mail[]; error?: string; more?: number }>("messages.json", { messages: [] });
 export const readPiles = () => json<Record<string, Sorted>>("piles.json", {});
 export const readDone = () => json<Record<string, string>>("done.json", {});
 export const readSortStats = () => json<{ sorted: number; ms: number; at?: string }>("sort-stats.json", { sorted: 0, ms: 0 });
@@ -98,19 +98,23 @@ export async function refreshMail(): Promise<{ messages: Mail[]; error?: string 
     write("messages.json", { ...readMail(), error });
     return { messages: readMail().messages, error };
   }
-  write("messages.json", { at: new Date().toISOString(), messages: out, ...(error ? { error } : {}) });
+  write("messages.json", { at: new Date().toISOString(), messages: out, ...(error ? { error } : {}), ...(main.more ? { more: main.more } : {}) });
   return { messages: out };
 }
 
-async function refreshMainGmail(old: Map<string, Mail>): Promise<{ messages: Mail[]; error?: string }> {
+async function refreshMainGmail(old: Map<string, Mail>): Promise<{ messages: Mail[]; error?: string; more?: number }> {
   try {
     const ids: string[] = [];
     let page = "";
+    let estimate = 0;
     do {
-      const list = await gmail<{ messages?: { id: string }[]; nextPageToken?: string }>(`/messages?maxResults=100&q=${encodeURIComponent("in:inbox newer_than:7d")}${page ? `&pageToken=${page}` : ""}`);
+      const list = await gmail<{ messages?: { id: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(`/messages?maxResults=100&q=${encodeURIComponent("in:inbox newer_than:7d")}${page ? `&pageToken=${page}` : ""}`);
       ids.push(...(list.messages ?? []).map((m) => m.id));
+      estimate = Math.max(estimate, Number(list.resultSizeEstimate) || 0);
       page = list.nextPageToken ?? "";
     } while (page && ids.length < 150);
+    // The inbox shows the newest 150; how many more there were is said, not hidden.
+    const more = page ? Math.max(1, estimate - ids.length) : 0;
     const out: Mail[] = [];
     // Unchanged messages come from the cache except for the unread flag, which is cheap to refetch.
     for (let i = 0; i < ids.length; i += 8) {
@@ -140,7 +144,7 @@ async function refreshMainGmail(old: Map<string, Mail>): Promise<{ messages: Mai
       );
       out.push(...batch.filter((x): x is Mail => !!x));
     }
-    return { messages: out };
+    return { messages: out, ...(more ? { more } : {}) };
   } catch (e) {
     // The main inbox failed: keep its last good copy so the merge doesn't drop it.
     return { messages: [...old.values()].filter((m) => !m.account), error: e instanceof Error ? e.message : String(e) };
@@ -179,8 +183,10 @@ Return JSON {"items": [{"n": number, "pile": string, "why": string (≤10 words)
     if (!out?.items) break; // still refused — the next run carries on from here
     for (const r of out?.items ?? []) {
       const m = batch[r?.n];
-      if (!m || !PILE_KEYS.has(r.pile)) continue;
-      piles[m.id] = { pile: r.pile as PileKey, why: String(r.why ?? "").slice(0, 120), at: new Date().toISOString() };
+      if (!m) continue;
+      // A pile the model made up still sorts the mail (as FYI, said to be a guess) so the backlog drains.
+      const known = PILE_KEYS.has(r.pile);
+      piles[m.id] = { pile: (known ? r.pile : "fyi") as PileKey, why: known ? String(r.why ?? "").slice(0, 120) : "guessed — the sorter's pile wasn't one of yours", at: new Date().toISOString() };
       sorted++;
     }
   }

@@ -15,7 +15,7 @@ export function TaskSync() {
       setStatus(await res.json());
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, []);
-  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 30_000); return () => clearInterval(timer); }, [refresh]);
+  useEffect(() => { void refresh(); const timer = setInterval(() => !document.hidden && void refresh(), 30_000); return () => clearInterval(timer); }, [refresh]);
   async function sync() {
     setBusy(true); setError("");
     try {

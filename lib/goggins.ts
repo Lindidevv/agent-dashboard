@@ -65,7 +65,7 @@ export async function writePush(day: string): Promise<Push> {
   let out = await groqJSON<{ title: string; text: string }>(SYSTEM, input, 0.7, { maxTokens: 1000, timeoutMs: 45_000 }).catch(() => null);
   let model = "groq";
   if (!out?.text && nvidiaReady()) {
-    const raw = await nemotron(`${SYSTEM}\nReturn ONLY the JSON object.`, input, { maxTokens: 1200, temperature: 0.6 }).catch(() => "");
+    const raw = await nemotron(`${SYSTEM}\nReturn ONLY the JSON object.`, input, { maxTokens: 1200, temperature: 0.6, budgetMs: 90_000, tries: 2 }).catch(() => "");
     try {
       out = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
       model = "nemotron";

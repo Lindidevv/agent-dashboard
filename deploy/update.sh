@@ -18,6 +18,11 @@ cd "$APP"
 sudo -u agent npm ci --no-audit --no-fund
 sudo -u agent npm run build
 sudo node deploy/add-learning-repo.mjs /etc/agent-dashboard.env
+# Priority drop-in: the dashboard stays usable when the box is under memory/disk pressure.
+for unit in agent-dashboard-web agent-dashboard-runner; do
+  sudo install -D -m 644 deploy/systemd/priority.conf "/etc/systemd/system/$unit.service.d/priority.conf"
+done
+sudo systemctl daemon-reload
 sudo systemctl enable agent-dashboard-web agent-dashboard-runner >/dev/null
 sudo systemctl restart agent-dashboard-web agent-dashboard-runner
 echo "Live at $(sudo -u agent git -C "$APP" rev-parse --short HEAD)"

@@ -27,8 +27,8 @@ import { dataDir, perTenant, userTz, vaultDir, vaultName } from "./tenant";
 // what the Visual cortex draws as the web between them.
 // Retrieval is plain BM25 (no embeddings to host); Groq writes the answer from the top chunks only.
 
-export type SourceKind = "capture" | "chat" | "linear" | "obsidian" | "notes" | "mail" | "pcchat" | "github" | "calendar" | "web";
-export const SOURCE_KINDS: SourceKind[] = ["capture", "web", "chat", "pcchat", "github", "linear", "calendar", "obsidian", "notes", "mail"];
+export type SourceKind = "capture" | "chat" | "linear" | "obsidian" | "notes" | "mail" | "pcchat" | "github" | "calendar" | "web" | "learning";
+export const SOURCE_KINDS: SourceKind[] = ["capture", "web", "chat", "pcchat", "github", "linear", "calendar", "obsidian", "notes", "mail", "learning"];
 const zero = (): Record<SourceKind, number> => Object.fromEntries(SOURCE_KINDS.map((k) => [k, 0])) as Record<SourceKind, number>;
 
 type Doc = { id: string; kind: SourceKind; title: string; href?: string; at: string; text: string; group?: string; tags?: string[]; people?: string[]; parent?: string; edge?: "transcript"; start?: number; end?: number };
@@ -234,9 +234,37 @@ function captureDocs(): Doc[] {
   return out;
 }
 
+// 2026-12-05: what he studied, as he'd recall it — the thesis, the key points and the concepts the
+// Learning page read out of each item — so "what did I learn about X" finds it, not only the raw text.
+function learningDocs(): Doc[] {
+  return listItems().flatMap((i) => {
+    const l = i.learning;
+    if (l?.state !== "ready" || !(l.concepts?.length || l.keyPoints?.length)) return [];
+    return [
+      {
+        id: `learning:${i.id}`,
+        kind: "learning" as const,
+        title: `Learned: ${i.title || i.kind}`,
+        href: `/memory?item=${i.id}`,
+        parent: `capture:${i.id}`,
+        at: l.at ?? i.createdAt,
+        tags: i.tags,
+        text: [
+          l.thesis,
+          (l.keyPoints ?? []).map((k) => `- ${k}`).join("\n"),
+          (l.concepts ?? []).map((c) => `${c.term}: ${c.explanation}${c.example ? ` (e.g. ${c.example})` : ""}`).join("\n"),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      },
+    ];
+  });
+}
+
 function mailDocs(): Doc[] {
   const piles = readPiles();
-  return readMail().messages.map((m) => ({
+  // Spam isn't memory.
+  return readMail().messages.filter((m) => piles[m.id]?.pile !== "spam").map((m) => ({
     id: `mail:${m.id}`,
     kind: "mail" as const,
     group: piles[m.id]?.pile ?? "mail",
@@ -398,15 +426,45 @@ type Index = { at: number; stamp: string; docs: Doc[]; chunks: Chunk[]; df: Map<
 
 // The runner files captures and fetches mail in another process; their files' mtimes tell this
 // one to rebuild without waiting out the 10 minutes.
-const mtime = (p: string) => {
+// A folder's own mtime only moves when a file is added or removed, not edited: the stamp is the newest
+// file inside it (and how many there are, for deletions). Chats, notes and the vault are in it too, so
+// an edit there is searchable at once instead of after the 10-minute rebuild. Walked at most every 15 s.
+function newest(p: string, depth = 0): [number, number] {
+  let st: fs.Stats;
   try {
-    return fs.statSync(p).mtimeMs;
+    st = fs.statSync(p);
   } catch {
-    return 0;
+    return [0, 0];
   }
+  if (!st.isDirectory()) return [st.mtimeMs, 1];
+  let max = st.mtimeMs, n = 0;
+  if (depth > 6) return [max, n];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(p);
+  } catch {
+    return [max, n];
+  }
+  for (const name of names) {
+    if (name.startsWith(".")) continue;
+    const [m, c] = newest(path.join(p, name), depth + 1);
+    if (m > max) max = m;
+    n += c;
+  }
+  return [max, n];
+}
+const stampState = perTenant(() => ({ at: 0, stamp: "" }));
+const changeStamp = () => {
+  const s = stampState();
+  if (Date.now() - s.at < Number(process.env.MEMORY_STAMP_MS ?? 15_000)) return s.stamp;
+  s.stamp = [
+    path.join(libraryDir(), "items"), path.join(libraryDir(), "sections.json"), path.join(dataDir(), "mail", "messages.json"), path.join(dataDir(), "mail", "piles.json"),
+    path.join(dataDir(), "sources", "github.json"), path.join(dataDir(), "sources", "calendar.json"), path.join(dataDir(), "plans"), path.join(dataDir(), "journal"),
+    path.join(dataDir(), "buddy", "thread.json"), path.join(dataDir(), "jobs"), notesDir(), vaultDir(),
+  ].map((x) => newest(x).join("/")).join(":");
+  s.at = Date.now();
+  return s.stamp;
 };
-const changeStamp = () =>
-  [path.join(libraryDir(), "items"), path.join(libraryDir(), "sections.json"), path.join(dataDir(), "mail", "messages.json"), path.join(dataDir(), "mail", "piles.json"), path.join(dataDir(), "sources", "github.json"), path.join(dataDir(), "sources", "calendar.json"), path.join(dataDir(), "plans"), path.join(dataDir(), "journal"), path.join(dataDir(), "buddy", "thread.json")].map(mtime).join(":");
 const ixState = perTenant(() => ({ cache: null as Index | null, building: null as Promise<Index> | null }));
 
 async function index(): Promise<Index> {
@@ -414,7 +472,7 @@ async function index(): Promise<Index> {
   const stamp = changeStamp();
   if (st.cache && Date.now() - st.cache.at < 10 * 60_000 && st.cache.stamp === stamp) return st.cache;
   st.building ??= (async () => {
-    const docs = [...captureDocs(), ...chatDocs(), ...(await linearDocs()), ...vaultDocs(), ...noteDocs(), ...mailDocs(), ...githubDocs(), ...calendarDocs()];
+    const docs = [...captureDocs(), ...chatDocs(), ...(await linearDocs()), ...vaultDocs(), ...noteDocs(), ...learningDocs(), ...mailDocs(), ...githubDocs(), ...calendarDocs()];
     const chunks = docs.flatMap(chunk);
     const df = new Map<string, number>();
     for (const c of chunks) for (const t of c.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
