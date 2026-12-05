@@ -119,7 +119,7 @@ export function AssistantPanel({ initial, slotNow }: { initial: State; slotNow: 
               <Check className="h-3.5 w-3.5" /> {applied[key]}
             </span>
           ) : (
-            <button key={key} onClick={() => apply(key, a)} disabled={!!busy} className="flex h-8 items-center gap-1.5 rounded-full border border-hermes/35 bg-hermes/10 px-3 text-[12.5px] text-text transition-colors hover:bg-hermes/20 disabled:opacity-50">
+            <button key={key} onClick={() => apply(key, a)} disabled={!!busy} className="hit press flex h-8 items-center gap-1.5 rounded-full border border-hermes/35 bg-hermes/10 px-3 text-[12.5px] text-text transition-colors hover:bg-hermes/20 disabled:opacity-50">
               {busy === key ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-hermes" />} {a.label}
             </button>
           );
@@ -202,7 +202,7 @@ export function AssistantPanel({ initial, slotNow }: { initial: State; slotNow: 
           {s.chat.length === 0 && (
             <div className="flex flex-wrap gap-1.5 px-4 pt-3">
               {QUICK.map((q) => (
-                <button key={q} onClick={() => send(q)} className="h-8 rounded-full border border-line px-3 text-[12.5px] text-muted hover:border-line-hi hover:text-text">
+                <button key={q} onClick={() => send(q)} className="hit press h-8 rounded-full border border-line px-3 text-[12.5px] text-muted hover:border-line-hi hover:text-text">
                   {q}
                 </button>
               ))}

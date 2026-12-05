@@ -233,7 +233,7 @@ function GoalTaskInput({ onAdd, busy }: { onAdd: (title: string) => Promise<void
       className="relative mt-2 flex items-center gap-2"
     >
       <Plus className="h-3.5 w-3.5 shrink-0 text-faint" aria-hidden />
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a task for this goal…" aria-label="Add a task for this goal" className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint" />
+      <input type="text" autoComplete="off" enterKeyHint="done" value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a task for this goal…" aria-label="Add a task for this goal" className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint" />
       {busy && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-faint" />}
     </form>
   );

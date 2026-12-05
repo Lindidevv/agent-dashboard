@@ -128,9 +128,27 @@ body {
   border-radius: 8px;
 }
 /* The palette's search field shows focus on its whole row instead (see command-palette.tsx). */
-[role="combobox"]:focus-visible,
-.bare-field:focus-visible {
+[role="combobox"]:focus-visible {
   outline: none;
+}
+/* 2026-12-05: fields drawn without a border (bare fields, outline-none) still show where focus is. */
+.bare-field:not([role="combobox"]):focus-visible,
+input.outline-none:not([role="combobox"]):focus-visible,
+textarea.outline-none:focus-visible,
+input[class~="focus:outline-none"]:not([role="combobox"]):focus-visible,
+textarea[class~="focus:outline-none"]:focus-visible {
+  outline: 2px solid var(--color-codex);
+  outline-offset: 0;
+  border-radius: 6px;
+}
+/* A 44px tap area around a smaller control, without changing how it looks. */
+.hit {
+  position: relative;
+}
+.hit::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
 * {

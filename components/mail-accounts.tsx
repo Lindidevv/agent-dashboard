@@ -171,10 +171,10 @@ export function MailAccounts({ initial, outlookReady, mainEmail }: { initial: Pu
         >
           <p className="text-[13px] text-muted">iCloud, Yahoo, Zoho, your own domain… Use an app password from the provider, not your real one. Read-only.</p>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <input value={imap.email} onChange={(e) => setImap({ ...imap, email: e.target.value })} placeholder="you@icloud.com" aria-label="Email address" autoComplete="off" className={cn(field, "flex-1")} />
+            <input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} value={imap.email} onChange={(e) => setImap({ ...imap, email: e.target.value })} placeholder="you@icloud.com" aria-label="Email address" className={cn(field, "flex-1")} />
             <input value={imap.password} onChange={(e) => setImap({ ...imap, password: e.target.value })} placeholder="App password" aria-label="App password" type="password" autoComplete="off" className={cn(field, "flex-1")} />
           </div>
-          <input value={imap.host} onChange={(e) => setImap({ ...imap, host: e.target.value })} placeholder="IMAP server (only if it isn't iCloud/Yahoo/Zoho/GMX/AOL)" aria-label="IMAP server" autoComplete="off" className={field} />
+          <input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} value={imap.host} onChange={(e) => setImap({ ...imap, host: e.target.value })} placeholder="IMAP server (only if it isn't iCloud/Yahoo/Zoho/GMX/AOL)" aria-label="IMAP server" className={field} />
           <button type="submit" disabled={busy === "imap" || !imap.email || !imap.password} className="flex h-10 items-center justify-center gap-2 self-start rounded-[11px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-50">
             {busy === "imap" && <LoaderCircle className="h-4 w-4 animate-spin" />} Test & connect
           </button>

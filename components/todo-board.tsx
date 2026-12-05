@@ -82,7 +82,7 @@ export function TodoBoard({ lists, goals, day, tomorrow }: { lists: Lists; goals
         >
           <div className="flex items-center gap-2">
             <ListPlus className="ml-1 h-4 w-4 shrink-0 text-faint" aria-hidden />
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a task for today…" aria-label="New task" className="h-10 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint" />
+            <input type="text" autoComplete="off" enterKeyHint="done" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a task for today…" aria-label="New task" className="h-10 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint" />
             <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} aria-label="Task details" className="grid h-9 w-9 place-items-center rounded-[10px] text-faint hover:bg-white/5 hover:text-text">
               <ChevronDown className={cn("h-4 w-4 transition-transform", more && "rotate-180")} />
             </button>
@@ -244,7 +244,7 @@ function TodoRow({ t, overdue, goal, busy, run, tomorrow, goals }: { t: Todo; ov
             className="flex items-center gap-2"
           >
             <Plus className="h-3.5 w-3.5 shrink-0 text-faint" aria-hidden />
-            <input value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" aria-label="Add a step" className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-faint" />
+            <input type="text" autoComplete="off" enterKeyHint="done" value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" aria-label="Add a step" className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-faint" />
           </form>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <select value={t.estimateMin} onChange={(e) => run(`est:${t.id}`, () => call("PATCH", { id: t.id, estimateMin: Number(e.target.value) }))} aria-label="Estimate" className={field}>

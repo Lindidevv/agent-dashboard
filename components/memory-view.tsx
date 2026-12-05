@@ -200,7 +200,7 @@ export function MemoryView({ stats, items: initialItems, sections: initialSectio
               }}
             >
               <Search className="h-3.5 w-3.5 shrink-0 text-faint" aria-hidden />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a memory… (Enter to ask)" aria-label="Find a memory" className="bare-field min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-faint focus:outline-none" />
+              <input type="search" autoComplete="off" enterKeyHint="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a memory… (Enter to ask)" aria-label="Find a memory" className="bare-field min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-faint focus:outline-none" />
             </form>
             <span className="tnum hidden font-mono text-[11px] text-faint xl:inline">{visibleNodes.length.toLocaleString("en")} nodes</span>
           </div>

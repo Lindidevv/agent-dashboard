@@ -68,7 +68,7 @@ export function AutopilotStrip({ initial, enabled: initialEnabled, highlight }: 
               </p>
               {l?.error && (l.blocks || l.moved) ? <p className="text-[11px] text-warn">{l.error}</p> : null}
               {canUndo && (
-                <button onClick={() => void post({ undo: s.key }, `undo:${s.key}`)} disabled={!!busy} className="mt-auto flex h-8 items-center gap-1.5 self-start rounded-[9px] border border-line px-2.5 text-[12px] text-muted hover:border-line-hi hover:text-text">
+                <button onClick={() => void post({ undo: s.key }, `undo:${s.key}`)} disabled={!!busy} className="hit press mt-auto flex h-8 items-center gap-1.5 self-start rounded-[9px] border border-line px-2.5 text-[12px] text-muted hover:border-line-hi hover:text-text">
                   {busy === `undo:${s.key}` ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />} Undo
                 </button>
               )}

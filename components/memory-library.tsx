@@ -4,7 +4,7 @@ import { AudioLines, Download, FileText, Film, GraduationCap, Image as ImageIcon
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ItemKind, LibraryItem, Section } from "@/lib/library";
-import { ago, cn } from "@/lib/utils";
+import { ago, cn, finePointer } from "@/lib/utils";
 import { canWatch, VideoPlayer } from "./video-player";
 
 // The Library: what was captured, grouped into the sections the automation keeps. Items being
@@ -103,7 +103,7 @@ export function Library({
                 }}
                 className="flex h-9 items-center gap-1 rounded-full border border-line-hi pr-1 pl-3"
               >
-                <input autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)} onBlur={() => setRenaming("")} aria-label={`Rename ${current.name}`} className="bare-field w-32 bg-transparent text-[13px] focus:outline-none" />
+                <input autoFocus={finePointer()} value={renaming} onChange={(e) => setRenaming(e.target.value)} onBlur={() => setRenaming("")} aria-label={`Rename ${current.name}`} className="bare-field w-32 bg-transparent text-[13px] focus:outline-none" />
                 <button type="submit" onMouseDown={(e) => e.preventDefault()} className="h-7 rounded-full bg-text px-2.5 text-xs font-medium text-bg">
                   Save
                 </button>
@@ -121,7 +121,7 @@ export function Library({
               }}
               className="flex h-9 items-center gap-1 rounded-full border border-line-hi pr-1 pl-3"
             >
-              <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onBlur={() => !name && setAdding(false)} placeholder="Section name" aria-label="New section name" className="bare-field w-32 bg-transparent text-[13px] focus:outline-none" />
+              <input autoFocus={finePointer()} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => !name && setAdding(false)} placeholder="Section name" aria-label="New section name" className="bare-field w-32 bg-transparent text-[13px] focus:outline-none" />
               <button type="submit" className="h-7 rounded-full bg-text px-2.5 text-xs font-medium text-bg">
                 Add
               </button>
@@ -179,7 +179,7 @@ function Card({ it, section, onOpen }: { it: LibraryItem; section?: Section; onO
       {thumb ? (
         <span className="relative block aspect-[4/3] w-full overflow-hidden bg-black/40">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-700 ease-[var(--ease-out-expo)] group-hover:scale-[1.04]" />
+          <img src={thumb} alt="" loading="lazy" decoding="async" width={400} height={300} className="h-full w-full object-cover transition-transform duration-700 ease-[var(--ease-out-expo)] group-hover:scale-[1.04]" />
           {it.kind === "video" && (
             <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white">
               <Film className="h-3 w-3" /> {it.media?.duration ? `${Math.round(it.media.duration)}s` : "video"}

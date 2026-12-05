@@ -108,7 +108,7 @@ export function LiveStrip({ log, running }: { log: LogLike[]; running: boolean }
         {p.steps.length > 0 && (
           <span className="hidden shrink-0 items-center gap-1 sm:flex" aria-hidden>
             {p.steps.map((s) => (
-              <span key={s.n} className={cn("h-1.5 rounded-full transition-all", s.status === "active" ? "w-4" : "w-1.5", s.status === "todo" && "bg-white/15")} style={s.status !== "todo" ? { background: s.status === "done" ? "var(--color-ok)" : "var(--agent)" } : undefined} />
+              <span key={s.n} className={cn("h-1.5 rounded-full transition-[width,background-color] duration-200", s.status === "active" ? "w-4" : "w-1.5", s.status === "todo" && "bg-white/15")} style={s.status !== "todo" ? { background: s.status === "done" ? "var(--color-ok)" : "var(--agent)" } : undefined} />
             ))}
           </span>
         )}

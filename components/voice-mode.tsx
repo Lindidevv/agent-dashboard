@@ -8,7 +8,7 @@ import { NebulaCard, type OrbState } from "@/components/orb";
 import { hasDeviceVoice, primeVoices, resumePlayback, speak, stopSpeaking, unlockAudio, useLevel, useListener, useVoiceState } from "@/components/voice-engine";
 import { AGENT_LABELS, type TaskAgent } from "@/lib/agents";
 import { confirmsVoiceAction } from "@/lib/voice-confirm";
-import { cn } from "@/lib/utils";
+import { cn, finePointer } from "@/lib/utils";
 import type { VoiceAction, VoiceLang, VoiceTurn } from "@/lib/voice-brain";
 
 // Talk to the Core: tap, speak, it answers out loud. Hands-free keeps the conversation going (it
@@ -342,7 +342,7 @@ export function VoiceMode({ onDone }: { onDone?: () => void }) {
             void ask({ text: t }, g);
           }}
         >
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus aria-label="Ask the Core" placeholder="Ask the Core…" className="bare-field min-w-0 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-faint" />
+          <input type="text" autoComplete="off" enterKeyHint="send" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus={finePointer()} aria-label="Ask the Core" placeholder="Ask the Core…" className="bare-field min-w-0 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-faint" />
           <button type="submit" aria-label="Send" disabled={!typed.trim() || phase === "thinking"} className="grid h-10 w-10 place-items-center rounded-[12px] bg-text text-bg disabled:opacity-25">
             <SendHorizontal className="h-4 w-4" />
           </button>

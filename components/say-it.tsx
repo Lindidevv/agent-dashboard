@@ -258,7 +258,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
                       <Check className="h-3.5 w-3.5" strokeWidth={3} />
                     </button>
                     <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-                    <input value={c.item.title} onChange={(e) => edit(i, { title: e.target.value })} aria-label="Title" className="bare-field min-w-0 flex-1 bg-transparent text-[15px] focus:outline-none" />
+                    <input type="text" autoComplete="off" value={c.item.title} onChange={(e) => edit(i, { title: e.target.value })} aria-label="Title" className="bare-field min-w-0 flex-1 bg-transparent text-[15px] focus:outline-none" />
                     {pr !== null && (
                       <button onClick={() => edit(i, { priority: ((pr + 1) % 4) as 0 | 1 | 2 | 3 })} aria-label={`Priority: ${PRIORITY[pr].label} — tap to change`} className={cn("flex h-7 shrink-0 items-center gap-1 rounded-[8px] border border-line px-2 text-[11.5px]", PRIORITY[pr].tone)}>
                         <Flag className="h-3 w-3" fill={pr ? "currentColor" : "none"} /> {PRIORITY[pr].label}

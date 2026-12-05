@@ -127,7 +127,7 @@ function Listen({ text, agent, id }: { text: string; agent: TaskAgent; id: strin
         else void speak(text, agent, id);
       }}
       aria-label={playing ? "Stop reading" : `Listen in ${AGENT_LABELS[agent]}'s voice`}
-      className={cn("flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-xs transition-colors", playing ? "text-[var(--agent)]" : "text-muted hover:bg-white/5 hover:text-text")}
+      className={cn("hit press flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-xs transition-colors", playing ? "text-[var(--agent)]" : "text-muted hover:bg-white/5 hover:text-text")}
     >
       {playing ? (
         <span className="talk-bars flex h-3.5 w-3.5 items-center justify-center gap-[2px]" aria-hidden>
@@ -154,7 +154,7 @@ function CopyText({ text }: { text: string }) {
         });
       }}
       aria-label="Copy answer"
-      className="flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-xs text-muted transition-colors hover:bg-white/5 hover:text-text"
+      className="hit press flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-xs text-muted transition-colors hover:bg-white/5 hover:text-text"
     >
       {done ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
       {done ? "Copied" : "Copy"}
@@ -315,18 +315,18 @@ export function JobView({ initialJob, initialLog }: { initialJob: Job; initialLo
             {job.status === "queued" ? "Waiting for a slot" : job.status === "running" ? `${agentName} is ${AGENT_PERSONA[agent].verb}` : preparing ? "Preparing context" : job.status === "waiting" ? "Your turn" : job.status}
           </StatusPill>
           {job.prUrl && (
-            <a href={job.prUrl} target="_blank" rel="noreferrer" className="flex h-8 items-center gap-1 rounded-[10px] border border-line px-3 text-xs hover:border-line-hi">
+            <a href={job.prUrl} target="_blank" rel="noreferrer" className="hit press flex h-8 items-center gap-1 rounded-[10px] border border-line px-3 text-xs hover:border-line-hi">
               Pull request <ArrowUpRight className="h-3.5 w-3.5" />
             </a>
           )}
           {running && (
-            <button onClick={() => post({ action: "cancel" })} className="ml-auto flex h-8 items-center gap-1.5 rounded-[10px] border border-bad/40 px-3 text-xs text-bad hover:bg-bad/10">
+            <button onClick={() => post({ action: "cancel" })} className="hit press ml-auto flex h-8 items-center gap-1.5 rounded-[10px] border border-bad/40 px-3 text-xs text-bad hover:bg-bad/10">
               <Square className="h-3 w-3 fill-current" /> Stop
             </button>
           )}
           {/* Linear jobs close when the issue is closed; plain chats are archived here. */}
           {!running && !preparing && !job.issueId && job.status !== "closed" && (
-            <button onClick={() => post({ action: "archive" })} className="ml-auto flex h-8 items-center gap-1.5 rounded-[10px] border border-line px-3 text-xs text-muted hover:text-text">
+            <button onClick={() => post({ action: "archive" })} className="hit press ml-auto flex h-8 items-center gap-1.5 rounded-[10px] border border-line px-3 text-xs text-muted hover:text-text">
               <Archive className="h-3.5 w-3.5" /> Archive
             </button>
           )}

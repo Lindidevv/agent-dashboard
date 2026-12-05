@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Board, BoardGoal, BoardTask } from "@/lib/day-board";
 import type { Habit, HabitDay } from "@/lib/habits";
-import { cn } from "@/lib/utils";
+import { cn, finePointer } from "@/lib/utils";
 import { TaskEdit } from "./task-edit";
 
 // The day board (v5.3, from Lind's habit-tracker reference): habits, tasks and goals as rows that fill
@@ -561,7 +561,7 @@ function HabitForm({ initial, onSave }: { initial: Partial<Habit>; onSave: (h: P
         <span className="text-[22px]" aria-hidden>
           {h.icon}
         </span>
-        <input autoFocus value={h.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="Drink water, gym, read…" aria-label="Habit name" className="h-12 min-w-0 flex-1 bg-transparent text-[16px] focus:outline-none" />
+        <input type="text" autoComplete="off" enterKeyHint="done" autoFocus={finePointer()} value={h.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="Drink water, gym, read…" aria-label="Habit name" className="h-12 min-w-0 flex-1 bg-transparent text-[16px] focus:outline-none" />
       </div>
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Icon">
         {ICONS.map((i) => (
@@ -593,7 +593,7 @@ function HabitForm({ initial, onSave }: { initial: Partial<Habit>; onSave: (h: P
           </label>
           <label className="flex flex-col gap-1 text-[12px] text-muted">
             Unit
-            <input value={h.unit ?? ""} onChange={(e) => set({ unit: e.target.value })} placeholder="litres" className="h-11 rounded-[11px] border border-line bg-transparent px-3 text-[16px] text-text" />
+            <input type="text" autoComplete="off" value={h.unit ?? ""} onChange={(e) => set({ unit: e.target.value })} placeholder="litres" className="h-11 rounded-[11px] border border-line bg-transparent px-3 text-[16px] text-text" />
           </label>
           <label className="flex flex-col gap-1 text-[12px] text-muted">
             Each tap adds
