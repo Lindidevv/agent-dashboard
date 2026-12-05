@@ -161,6 +161,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
                   })}
                 </div>
               )}
+              {t.role === "buddy" && !!t.sources?.length && <p className="mt-1.5 text-[11.5px] leading-snug text-faint">Used: {t.sources.join(" · ")}</p>}
               <p className={cn("mt-1 font-mono text-[10px] text-faint", t.role === "lind" && "text-right")}>{timeOf(t.at)}</p>
             </div>
           ))}

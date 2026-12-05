@@ -1,5 +1,6 @@
 import { readProfile, refreshProfile } from "../lib/buddy";
 import { coachNow } from "../lib/coach";
+import { dueCommitments, markFollowedUp } from "../lib/commitments";
 import { journalWritten, mirrorAll } from "../lib/journal";
 import { notify } from "./notify";
 import { perTenant } from "../lib/tenant";
@@ -13,6 +14,7 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), "buddy:",
 const JOURNAL_AT = () => process.env.JOURNAL_AT ?? "21:00";
 const JOURNAL_NUDGE_AT = () => process.env.JOURNAL_NUDGE_AT ?? "22:30";
 const PROFILE_AT = () => process.env.BUDDY_PROFILE_AT ?? "03:30";
+const FOLLOWUP_AT = () => process.env.BUDDY_FOLLOWUP_AT ?? "18:00";
 // One copy per account (the runner runs every user's jobs in turn).
 const st = perTenant(() => ({ profiling: false }));
 
@@ -56,4 +58,20 @@ export async function buddyTick(minute: string) {
       .catch((e) => log("profile", e instanceof Error ? e.message : e))
       .finally(() => (st().profiling = false));
   }
+
+  // 2026-12-05: what he told the Buddy he'd do, once it's due: one follow-up each, in the evening.
+  if (minute === FOLLOWUP_AT())
+    for (const c of dueCommitments(day).slice(0, 3)) {
+      markFollowedUp(c.id, day);
+      await notify({
+        key: `buddy:followup:${c.id}`,
+        kind: "coach",
+        title: c.by === day ? "Today's the day you said" : "You said you'd do this",
+        body: `“${c.text}” — did it happen? Tell me either way.`,
+        push: { title: c.by === day ? "Today's the day you said" : "Did this happen?", body: c.text.slice(0, 140) },
+        href: "/buddy",
+        priority: 2,
+        expiresAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+      }).catch(() => null);
+    }
 }

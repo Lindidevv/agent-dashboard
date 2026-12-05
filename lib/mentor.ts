@@ -265,6 +265,25 @@ const scoreText = (s: Scorecard, today: string) => {
   ].join("\n");
 };
 
+// The goals as the mentor sees them, for the Buddy (2026-12-05): each locked plan's scorecard and
+// today's orders with whether they're done. `plans` names the goals it covers.
+export function goalsBrief(today: string): { text: string; plans: string[] } {
+  const log = readLog();
+  const plans = readGoals()
+    .filter((g) => !g.done)
+    .map((g) => readPlanFor(g.id))
+    .filter((p): p is GoalPlan => !!p?.lockedAt);
+  const todos = new Map(listTodos().map((t) => [t.id, t]));
+  const orders = readMentorDay(today)?.orders ?? [];
+  const text = [
+    ...plans.map((p) => scoreText(scorecard(p, today, log), today).replace(/\nThe plan's strategy:[\s\S]*$/, "")),
+    orders.length ? `Today's orders from his mentor:\n${orders.map((o) => `- ${o.title} (${o.minutes} min): ${o.todoId && todos.get(o.todoId)?.done ? "done" : "not done yet"}`).join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { text, plans: plans.map((p) => p.goalTitle) };
+}
+
 // ---- the day's orders -------------------------------------------------------------------------
 
 export function readMentorDay(day: string): MentorDay | null {
