@@ -115,7 +115,7 @@ export function GoalPlans({ goals, today }: { goals: MentorGoal[]; today: string
 
   if (!goals.length) return null;
   return (
-    <section aria-labelledby="plans-title" className="flex flex-col gap-3">
+    <section id="plans" aria-labelledby="plans-title" className="flex scroll-mt-20 flex-col gap-3">
       <h2 id="plans-title" className="px-1 text-xl font-semibold tracking-[-0.02em]">
         The plan for each goal
       </h2>

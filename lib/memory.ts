@@ -27,8 +27,8 @@ import { dataDir, perTenant, userTz, vaultDir, vaultName } from "./tenant";
 // what the Visual cortex draws as the web between them.
 // Retrieval is plain BM25 (no embeddings to host); Groq writes the answer from the top chunks only.
 
-export type SourceKind = "capture" | "chat" | "linear" | "obsidian" | "notes" | "mail" | "pcchat" | "github" | "calendar" | "web";
-export const SOURCE_KINDS: SourceKind[] = ["capture", "web", "chat", "pcchat", "github", "linear", "calendar", "obsidian", "notes", "mail"];
+export type SourceKind = "capture" | "chat" | "linear" | "obsidian" | "notes" | "mail" | "pcchat" | "github" | "calendar" | "web" | "learning";
+export const SOURCE_KINDS: SourceKind[] = ["capture", "web", "chat", "pcchat", "github", "linear", "calendar", "obsidian", "notes", "mail", "learning"];
 const zero = (): Record<SourceKind, number> => Object.fromEntries(SOURCE_KINDS.map((k) => [k, 0])) as Record<SourceKind, number>;
 
 type Doc = { id: string; kind: SourceKind; title: string; href?: string; at: string; text: string; group?: string; tags?: string[]; people?: string[]; parent?: string; edge?: "transcript"; start?: number; end?: number };
@@ -232,6 +232,33 @@ function captureDocs(): Doc[] {
     if (i.transcript && !(paired && owner?.transcript)) out.push(...children(base, i.transcript));
   }
   return out;
+}
+
+// 2026-12-05: what he studied, as he'd recall it — the thesis, the key points and the concepts the
+// Learning page read out of each item — so "what did I learn about X" finds it, not only the raw text.
+function learningDocs(): Doc[] {
+  return listItems().flatMap((i) => {
+    const l = i.learning;
+    if (l?.state !== "ready" || !(l.concepts?.length || l.keyPoints?.length)) return [];
+    return [
+      {
+        id: `learning:${i.id}`,
+        kind: "learning" as const,
+        title: `Learned: ${i.title || i.kind}`,
+        href: `/memory?item=${i.id}`,
+        parent: `capture:${i.id}`,
+        at: l.at ?? i.createdAt,
+        tags: i.tags,
+        text: [
+          l.thesis,
+          (l.keyPoints ?? []).map((k) => `- ${k}`).join("\n"),
+          (l.concepts ?? []).map((c) => `${c.term}: ${c.explanation}${c.example ? ` (e.g. ${c.example})` : ""}`).join("\n"),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      },
+    ];
+  });
 }
 
 function mailDocs(): Doc[] {
@@ -445,7 +472,7 @@ async function index(): Promise<Index> {
   const stamp = changeStamp();
   if (st.cache && Date.now() - st.cache.at < 10 * 60_000 && st.cache.stamp === stamp) return st.cache;
   st.building ??= (async () => {
-    const docs = [...captureDocs(), ...chatDocs(), ...(await linearDocs()), ...vaultDocs(), ...noteDocs(), ...mailDocs(), ...githubDocs(), ...calendarDocs()];
+    const docs = [...captureDocs(), ...chatDocs(), ...(await linearDocs()), ...vaultDocs(), ...noteDocs(), ...learningDocs(), ...mailDocs(), ...githubDocs(), ...calendarDocs()];
     const chunks = docs.flatMap(chunk);
     const df = new Map<string, number>();
     for (const c of chunks) for (const t of c.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);

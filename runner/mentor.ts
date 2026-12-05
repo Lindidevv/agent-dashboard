@@ -1,4 +1,5 @@
 import { clockNow, coachNow, coachTz } from "../lib/coach";
+import { hasWeeklyReview, writeWeeklyReview } from "../lib/goal-review";
 import { readMentorDay, writeMentorDay } from "../lib/mentor";
 import { notify } from "./notify";
 import { perTenant } from "../lib/tenant";
@@ -57,4 +58,29 @@ export function mentorTick() {
       log("failed", e instanceof Error ? e.message : e);
     })
     .finally(() => (st().busy = false));
+}
+
+// The Sunday review (2026-12-05): at 19:00 on Sunday the week's numbers per goal go into the vault as a
+// note, with a push linking to Goals. Once per week; a failure is logged and retried on the next tick.
+const REVIEW_AT = () => process.env.GOAL_REVIEW_AT ?? "19:00";
+export function goalReviewTick() {
+  if (process.env.MENTOR_ENABLED === "0") return;
+  const { day } = coachNow();
+  if (new Date(`${day}T12:00:00Z`).getUTCDay() !== 0 || clockNow(coachTz()) < REVIEW_AT() || hasWeeklyReview(day)) return;
+  try {
+    const r = writeWeeklyReview(day);
+    log("weekly review", day, r.vault ? "vault" : "data only");
+    void notify({
+      key: `goal-review:${day}`,
+      kind: "coach",
+      title: "Your week, goal by goal",
+      body: r.vault ? "Saved to 100 - Me/Reviews in Obsidian: focus, numbers and orders for every goal." : "Focus, numbers and orders for every goal this week.",
+      push: { title: "Your week in numbers", body: "Focus, outcome and orders per goal — 2 minutes before next week starts." },
+      href: "/goals",
+      priority: 2,
+      expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    }).catch(() => null);
+  } catch (e) {
+    log("weekly review failed", e instanceof Error ? e.message : e);
+  }
 }

@@ -72,6 +72,11 @@ export function goalSlug(title: string): string {
 }
 
 const goalId = (title: string) => `goal-${goalSlug(title)}`;
+// 2026-12-05: a goal keeps its id when renamed (its plan, talks, metric log and tasks hang off it). The
+// id is stored on the line as "| id: goal-…"; a line without one (older files, a goal typed in Obsidian)
+// gets the id its title gives, which is the id it always had.
+const ID = /^goal-[a-z0-9-]{1,64}$/;
+const stored = new WeakSet<Goal>();
 
 function parseLine(line: string): Goal | null {
   const m = line.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.+)$/);
@@ -92,15 +97,17 @@ function parseLine(line: string): Goal | null {
   let why = "";
   let due: string | undefined;
   let weeklyMin: number | undefined;
+  let id: string | undefined;
   for (const part of parts) {
-    const kv = part.match(/^(next|why|due|by|target|weekly)\s*:\s*(.+)$/i);
+    const kv = part.match(/^(next|why|due|by|target|weekly|id)\s*:\s*(.+)$/i);
     if (!kv) {
       title = [title, part].filter(Boolean).join(" — ");
       continue;
     }
     const key = kv[1].toLowerCase();
     const value = kv[2].trim();
-    if (key === "next") next = value;
+    if (key === "id") id = ID.test(value) ? value : undefined;
+    else if (key === "next") next = value;
     else if (key === "why") why = value;
     else if (key === "weekly") weeklyMin = parseWeekly(value);
     else due = value;
@@ -113,15 +120,23 @@ function parseLine(line: string): Goal | null {
   }
   title = title.replace(/\s+/g, " ").trim();
   if (!title) return null;
-  return { id: goalId(title), horizon, title: clip(title), next: clip(next), why: clip(why), due: validDate(due), weeklyMin, done };
+  const g: Goal = { id: id ?? goalId(title), horizon, title: clip(title), next: clip(next), why: clip(why), due: validDate(due), weeklyMin, done };
+  if (id) stored.add(g);
+  return g;
 }
 
+// Stored ids claim theirs first, so a new goal whose title gives a renamed goal's old id gets a
+// suffix instead of taking that goal's plan.
 function withUniqueIds(goals: Goal[]): Goal[] {
-  const seen = new Map<string, number>();
+  const owner = new Map<string, Goal>();
+  for (const g of goals) if (stored.has(g) && !owner.has(g.id)) owner.set(g.id, g);
+  const taken = new Set(owner.keys());
   return goals.map((g) => {
-    const n = (seen.get(g.id) ?? 0) + 1;
-    seen.set(g.id, n);
-    return n === 1 ? g : { ...g, id: `${g.id}-${n}` };
+    if (owner.get(g.id) === g) return g;
+    let id = g.id;
+    for (let n = 2; taken.has(id); n++) id = `${g.id}-${n}`;
+    taken.add(id);
+    return id === g.id ? g : { ...g, id };
   });
 }
 
@@ -154,18 +169,20 @@ export function writeGoals(goals: Goal[]): { ok: boolean; vault: boolean; error?
     goals
       .map((g): Goal | null => {
         const title = String(g.title ?? "").replace(/\s+/g, " ").trim();
-        return title
-          ? {
-              id: goalId(title),
-              horizon: HORIZONS[String(g.horizon ?? "").toLowerCase()] ?? "short",
-              title: clip(title),
-              next: clip(String(g.next ?? "").trim()),
-              why: clip(String(g.why ?? "").trim()),
-              due: validDate(g.due),
-              weeklyMin: typeof g.weeklyMin === "number" ? parseWeekly(String(g.weeklyMin)) : undefined,
-              done: !!g.done,
-            }
-          : null;
+        if (!title) return null;
+        const keep = typeof g.id === "string" && ID.test(g.id);
+        const out: Goal = {
+          id: keep ? g.id : goalId(title),
+          horizon: HORIZONS[String(g.horizon ?? "").toLowerCase()] ?? "short",
+          title: clip(title),
+          next: clip(String(g.next ?? "").trim()),
+          why: clip(String(g.why ?? "").trim()),
+          due: validDate(g.due),
+          weeklyMin: typeof g.weeklyMin === "number" ? parseWeekly(String(g.weeklyMin)) : undefined,
+          done: !!g.done,
+        };
+        if (keep) stored.add(out);
+        return out;
       })
       .filter((g): g is Goal => g !== null),
   );
@@ -180,7 +197,7 @@ export function writeGoals(goals: Goal[]): { ok: boolean; vault: boolean; error?
     "",
     ...clean.map(
       (g) =>
-        `- [${g.done ? "x" : " "}] ${g.horizon} ${g.title}${g.next ? ` | next: ${g.next}` : ""}${g.why ? ` | why: ${g.why}` : ""}${g.due ? ` | due: ${g.due}` : ""}${g.weeklyMin ? ` | weekly: ${fmtWeekly(g.weeklyMin)}` : ""}`,
+        `- [${g.done ? "x" : " "}] ${g.horizon} ${g.title}${g.next ? ` | next: ${g.next}` : ""}${g.why ? ` | why: ${g.why}` : ""}${g.due ? ` | due: ${g.due}` : ""}${g.weeklyMin ? ` | weekly: ${fmtWeekly(g.weeklyMin)}` : ""} | id: ${g.id}`,
     ),
     "",
   ].join("\n");

@@ -11,7 +11,7 @@ import { appendLog, claimInbox, listJobs, writeHeartbeat, writeJob, type Job, ty
 import { killTree, runAgent } from "./agents";
 import { brainTick } from "./brain";
 import { coachTick } from "./coach";
-import { mentorTick } from "./mentor";
+import { goalReviewTick, mentorTick } from "./mentor";
 import { taskSyncTick } from "../lib/task-sync";
 import { libraryTick } from "./library";
 import { learningTick } from "./learning";
@@ -672,6 +672,7 @@ async function tick() {
         learningSundayTick();
         coachTick();
         mentorTick();
+        goalReviewTick();
         sourcesTick();
         icsTick();
       } catch (e) {

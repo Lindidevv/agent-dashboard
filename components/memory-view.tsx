@@ -26,6 +26,7 @@ const KINDS: { kind: SourceKind; label: string; sub: string; icon: typeof Brain 
   { kind: "notes", label: "Claude notes", sub: "memory synced from the PC", icon: FileText },
   { kind: "linear", label: "Linear", sub: "recent issues", icon: ListTodo },
   { kind: "mail", label: "Email", sub: "last 7 days of Gmail", icon: Mail },
+  { kind: "learning", label: "Learning", sub: "key points and concepts from what you studied", icon: GraduationCap },
 ];
 const META = Object.fromEntries(KINDS.map((k) => [k.kind, k])) as Record<SourceKind, (typeof KINDS)[number]>;
 

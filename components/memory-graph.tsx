@@ -26,6 +26,7 @@ export const KIND_COLOR: Record<SourceKind, string> = {
   github: "#9ca3af",
   calendar: "#38bdf8",
   web: "#34d399",
+  learning: "#facc15",
 };
 
 const HUB_COLOR: Record<GraphEntity["type"], string> = { project: "#f6b25e", person: "#5fd3a6", topic: "#d6c8ff" };

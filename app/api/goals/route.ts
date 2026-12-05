@@ -14,7 +14,8 @@ async function POST_(request: Request) {
     .filter((g) => typeof g?.title === "string" && g.title.trim())
     .slice(0, 60)
     .map((g) => ({
-      id: "",
+      // The id comes back so a renamed goal keeps its plan (writeGoals checks its shape).
+      id: typeof g.id === "string" ? g.id : "",
       horizon: g.horizon === "now" || g.horizon === "long" ? g.horizon : "short",
       title: g.title!.trim().slice(0, 200),
       next: typeof g.next === "string" ? g.next.slice(0, 200) : "",
