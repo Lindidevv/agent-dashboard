@@ -196,11 +196,12 @@ export async function ensurePullRequest(opts: { repo: RepoKey; base: string; bra
     "X-GitHub-Api-Version": "2022-11-28",
   };
   const owner = opts.repo.split("/")[0];
-  const existing = await fetch(`https://api.github.com/repos/${opts.repo}/pulls?head=${owner}:${opts.branch}&state=open`, { headers });
+  const existing = await fetch(`https://api.github.com/repos/${opts.repo}/pulls?head=${owner}:${opts.branch}&state=open`, { headers, signal: AbortSignal.timeout(30_000) });
   const open = (await existing.json().catch(() => [])) as { html_url?: string }[];
   if (Array.isArray(open) && open[0]?.html_url) return open[0].html_url;
   const res = await fetch(`https://api.github.com/repos/${opts.repo}/pulls`, {
     method: "POST",
+    signal: AbortSignal.timeout(30_000),
     headers,
     body: JSON.stringify({ title: opts.title, head: opts.branch, base: opts.base, body: opts.body }),
   });

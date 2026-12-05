@@ -5,6 +5,7 @@ import { linearKey, linearTeamKey, type RepoKey, type TaskAgent, LABELS } from "
 async function gql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch("https://api.linear.app/graphql", {
     method: "POST",
+    signal: AbortSignal.timeout(30_000),
     headers: { "Content-Type": "application/json", Authorization: linearKey() },
     body: JSON.stringify({ query, variables }),
     cache: "no-store",

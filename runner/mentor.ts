@@ -38,7 +38,22 @@ export function mentorTick() {
     })
     .catch((e) => {
       // "No goal has a plan yet" isn't worth retrying today.
-      if (/no goal has a plan/i.test(String(e?.message))) st().tried.set(day, 3);
+      if (/no goal has a plan/i.test(String(e?.message))) {
+        st().tried.set(day, 3);
+        // Without a locked plan there are no orders at all: say so (once a week), with the way to fix it.
+        const monday = new Date(`${day}T12:00:00Z`);
+        monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+        void notify({
+          key: `mentor:noplan:${monday.toISOString().slice(0, 10)}`,
+          kind: "coach",
+          title: "Your mentor has no plan to work from",
+          body: "No goal has a locked plan yet, so there are no daily orders. Open Goals, pick your main goal and tap “Plan this with your mentor” — it takes about 5 minutes.",
+          push: { title: "Lock a plan for your main goal", body: "No plan, no daily orders. 5 minutes on Goals fixes it." },
+          href: "/goals#plans",
+          priority: 2,
+          expiresAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+        }).catch(() => null);
+      }
       log("failed", e instanceof Error ? e.message : e);
     })
     .finally(() => (st().busy = false));

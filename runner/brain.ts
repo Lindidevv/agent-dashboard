@@ -286,7 +286,7 @@ const queued = () => {
 
 async function gh<T>(url: string): Promise<{ ok: boolean; status: number; body: T | null }> {
   const token = process.env.GITHUB_READ_TOKEN ?? process.env.GITHUB_TOKEN;
-  const res = await fetch(`https://api.github.com${url}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
+  const res = await fetch(`https://api.github.com${url}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, signal: AbortSignal.timeout(30_000) });
   return { ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as T | null };
 }
 

@@ -164,7 +164,7 @@ async function sh(cwd: string, cmd: string, args: string[]): Promise<string> {
 
 async function githubJSON<T>(url: string): Promise<T | null> {
   const token = process.env.GITHUB_READ_TOKEN ?? process.env.GITHUB_TOKEN;
-  const res = await fetch(`https://api.github.com${url}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" } }).catch(() => null);
+  const res = await fetch(`https://api.github.com${url}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
   return res?.ok ? ((await res.json().catch(() => null)) as T) : null;
 }
 

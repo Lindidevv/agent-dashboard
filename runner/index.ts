@@ -712,13 +712,17 @@ async function tick() {
 }
 
 log("runner started,", jobs.size, "jobs on disk");
-let ticking = false;
+// A tick that never settles (a request with no timeout) used to stop every later tick for good. Past
+// TICK_STUCK_MS the next tick goes ahead; the stuck one's late result is harmless (each step is idempotent).
+const TICK_STUCK_MS = 10 * 60_000;
+let ticking = 0;
 setInterval(async () => {
-  if (ticking) return;
-  ticking = true;
+  if (ticking && Date.now() - ticking < TICK_STUCK_MS) return;
+  if (ticking) log("tick", `the last tick hung for ${Math.round((Date.now() - ticking) / 60_000)} min — starting a new one`);
+  const mine = (ticking = Date.now());
   try {
     await runAs(ownerTenant(), tick);
   } finally {
-    ticking = false;
+    if (ticking === mine) ticking = 0;
   }
 }, TICK_MS);

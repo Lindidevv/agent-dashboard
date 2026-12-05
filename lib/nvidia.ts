@@ -9,15 +9,23 @@ export const nvidiaReady = () => !!apiKey("NVIDIA_API_KEY");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // One completion with retries on rate limits / server errors. Reasoning text is stripped.
-export async function nemotron(rawSystem: string, rawUser: string, opts: { maxTokens?: number; temperature?: number } = {}): Promise<string> {
+// budgetMs caps the whole call (all tries and waits), so a caller on a schedule can't hang for ~16 min.
+export async function nemotron(rawSystem: string, rawUser: string, opts: { maxTokens?: number; temperature?: number; budgetMs?: number; tries?: number } = {}): Promise<string> {
+  const deadline = Date.now() + (opts.budgetMs ?? 20 * 60_000);
   const system = personalize(rawSystem, true);
   const user = personalize(rawUser);
   const key = apiKey("NVIDIA_API_KEY");
   if (!key) throw new Error("NVIDIA_API_KEY is not set on the VPS");
   let lastErr = "";
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const tries = opts.tries ?? 4;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const left = deadline - Date.now();
+    if (left < 1000) {
+      lastErr ||= "out of time";
+      break;
+    }
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 240_000);
+    const timer = setTimeout(() => ctl.abort(), Math.min(240_000, left));
     try {
       const res = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
         method: "POST",
@@ -47,7 +55,7 @@ export async function nemotron(rawSystem: string, rawUser: string, opts: { maxTo
     } finally {
       clearTimeout(timer);
     }
-    await sleep(2000 * 2 ** attempt);
+    if (attempt < tries - 1) await sleep(Math.min(2000 * 2 ** attempt, Math.max(0, deadline - Date.now())));
   }
   throw new Error(`Nemotron: ${lastErr}`);
 }

@@ -55,6 +55,7 @@ async function openPRs() {
       const res = await fetch(`https://api.github.com/repos/${r.name}/pulls?state=open&per_page=30`, {
         headers: { Authorization: `Bearer ${githubToken()}`, Accept: "application/vnd.github+json" },
         cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
       }).catch(() => null);
       const prs = (await res?.json().catch(() => [])) as PR[];
       return Array.isArray(prs) ? prs.map((p) => ({ ...p, repo: r.name })) : [];
