@@ -27,7 +27,7 @@ export function ChatBoard({ initial }: { initial: LiveChat[] }) {
       const r = await fetch("/api/chats/live", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       if (alive && r?.chats) setChats(r.chats);
     };
-    const a = setInterval(poll, 4000);
+    const a = setInterval(() => !document.hidden && void poll(), 4000);
     const b = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       alive = false;

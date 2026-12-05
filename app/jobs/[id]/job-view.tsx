@@ -227,7 +227,7 @@ export function JobView({ initialJob, initialLog }: { initialJob: Job; initialLo
         });
       }
     }
-    const id = setInterval(poll, 2500);
+    const id = setInterval(() => !document.hidden && void poll(), 2500);
     return () => {
       stop = true;
       clearInterval(id);

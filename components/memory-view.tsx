@@ -63,6 +63,7 @@ export function MemoryView({ stats, items: initialItems, sections: initialSectio
   useEffect(() => {
     if (!pending) return;
     const t = setInterval(async () => {
+      if (document.hidden) return; // nothing polled while the tab is hidden
       const b = await fetch("/api/memory/items", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);

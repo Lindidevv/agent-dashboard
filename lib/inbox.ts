@@ -9,6 +9,7 @@ import { readDone, readMail, readPiles } from "./gmail";
 import { failedUnits } from "./ops";
 import { listJobs } from "./store";
 import { dataDir, isOwner } from "./tenant";
+import { swr } from "./swr";
 
 // Everything waiting on Lind, newest first. "Seen" lives in data/seen.json, written by the web app
 // (the runner never touches it), so opening an item clears it from the badge.
@@ -45,10 +46,11 @@ export function markSeen(keys: string[]) {
 
 type PR = { number: number; title: string; html_url: string; updated_at: string; draft?: boolean; head?: { ref?: string } };
 
-let prCache: { at: number; prs: (PR & { repo: string })[] } | null = null;
+// Every page's nav badge counts these: the last list comes back at once and GitHub is asked in the
+// background, so a slow GitHub never holds a page.
+const openPRs = () => swr("open-prs", fetchPRs, [] as (PR & { repo: string })[]);
 
-async function openPRs() {
-  if (prCache && Date.now() - prCache.at < 60_000) return prCache.prs;
+async function fetchPRs() {
   const repos = await listRepos().catch(() => []);
   const all = await Promise.all(
     repos.map(async (r) => {
@@ -61,8 +63,7 @@ async function openPRs() {
       return Array.isArray(prs) ? prs.map((p) => ({ ...p, repo: r.name })) : [];
     }),
   );
-  prCache = { at: Date.now(), prs: all.flat() };
-  return prCache.prs;
+  return all.flat();
 }
 
 export async function inboxItems(): Promise<InboxItem[]> {

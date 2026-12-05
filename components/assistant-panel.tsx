@@ -40,6 +40,7 @@ export function AssistantPanel({ initial, slotNow }: { initial: State; slotNow: 
   useEffect(() => {
     if (!s.pending) return;
     const id = setInterval(async () => {
+      if (document.hidden) return; // nothing polled while the tab is hidden
       const r = await refresh();
       if (r && !r.pending) {
         const newest = (["evening", "midday", "morning"] as BriefSlot[]).find((k) => r.briefs[k] && (!s.briefs[k] || r.briefs[k]!.createdAt !== s.briefs[k]!.createdAt));

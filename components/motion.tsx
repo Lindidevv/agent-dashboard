@@ -50,13 +50,15 @@ export function CountUp({ value, className, decimals, suffix = "", format }: { v
   );
 }
 
-// A looping Magnific clip behind a page's title. Plays only while visible and never with reduced
-// motion (the still poster shows instead).
-export function SectionHero({ clip, eyebrow, title, sub, right, className, children }: { clip: "memory" | "inbox" | "today" | "room" | "website" | "agents" | "home"; eyebrow?: string; title: React.ReactNode; sub?: React.ReactNode; right?: React.ReactNode; className?: string; children?: React.ReactNode }) {
+// A looping clip: WebM (a fifth of the size) with the MP4 as fallback. Plays only while on screen, and
+// never with reduced motion or Data Saver on (the still poster shows instead).
+export function Loop({ name, className }: { name: string; className?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = video.current;
     if (!v) return;
+    const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    if (saveData) return;
     const io = new IntersectionObserver(([e]) => {
       if (e.isIntersecting && !reduced()) void v.play().catch(() => {});
       else v.pause();
@@ -65,8 +67,19 @@ export function SectionHero({ clip, eyebrow, title, sub, right, className, child
     return () => io.disconnect();
   }, []);
   return (
+    <video ref={video} className={className} poster={`/media/${name}-loop.webp`} muted loop playsInline preload="none" aria-hidden>
+      <source src={`/media/${name}-loop.webm`} type="video/webm" />
+      <source src={`/media/${name}-loop.mp4`} type="video/mp4" />
+    </video>
+  );
+}
+
+// A looping Magnific clip behind a page's title. Plays only while visible and never with reduced
+// motion (the still poster shows instead).
+export function SectionHero({ clip, eyebrow, title, sub, right, className, children }: { clip: "memory" | "inbox" | "today" | "room" | "website" | "agents" | "home"; eyebrow?: string; title: React.ReactNode; sub?: React.ReactNode; right?: React.ReactNode; className?: string; children?: React.ReactNode }) {
+  return (
     <section className={cn("section-hero page-in mb-6 px-5 py-6 lg:mb-8 lg:px-8 lg:py-9", className)}>
-      <video ref={video} src={`/media/${clip}-loop.mp4`} poster={`/media/${clip}-loop.webp`} muted loop playsInline preload="metadata" aria-hidden />
+      <Loop name={clip} />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           {eyebrow && <p className="hud-label mb-2 !text-[10.5px]">{eyebrow}</p>}
@@ -82,16 +95,5 @@ export function SectionHero({ clip, eyebrow, title, sub, right, className, child
 
 // Just the loop, for a hero laid out by its page (Home).
 export function HeroLoop({ clip }: { clip: string }) {
-  const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const v = video.current;
-    if (!v) return;
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && !reduced()) void v.play().catch(() => {});
-      else v.pause();
-    });
-    io.observe(v);
-    return () => io.disconnect();
-  }, []);
-  return <video ref={video} src={`/media/${clip}-loop.mp4`} poster={`/media/${clip}-loop.webp`} muted loop playsInline preload="metadata" aria-hidden />;
+  return <Loop name={clip} />;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { Loop } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 // The Orb: the Core's voice made visible. A glass sphere of swirling violet light drawn by one
@@ -192,22 +193,9 @@ export function Orb({ state = "idle", level = 0, hue = 0, className, label }: { 
 
 // The orb in its nebula: a looping Magnific nebula clip, the orb, and a comet arcing past.
 export function NebulaCard({ state = "idle", level = 0, hue = 0, className, children }: { state?: OrbState; level?: number; hue?: number; className?: string; children?: React.ReactNode }) {
-  const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const v = video.current;
-    if (!v) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
-    // Only play while on screen; never with reduced motion (the poster stays).
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && !reduce.matches) void v.play().catch(() => {});
-      else v.pause();
-    });
-    io.observe(v);
-    return () => io.disconnect();
-  }, []);
   return (
     <div className={cn("nebula-card relative isolate overflow-hidden", className)} data-state={state}>
-      <video ref={video} className="absolute inset-0 -z-10 h-full w-full scale-110 object-cover opacity-90" src="/media/nebula-loop.mp4" poster="/media/nebula-loop.webp" muted loop playsInline preload="metadata" aria-hidden />
+      <Loop name="nebula" className="absolute inset-0 -z-10 h-full w-full scale-110 object-cover opacity-90" />
       <span className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_45%,transparent_30%,rgb(8_8_10/0.65)_100%)]" aria-hidden />
       <svg className="comet pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
         <defs>

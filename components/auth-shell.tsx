@@ -1,13 +1,14 @@
 "use client";
 
 import { ArrowRight, LoaderCircle } from "lucide-react";
+import { Loop } from "@/components/motion";
 import { Orb } from "@/components/orb";
 
 // The backdrop and card shared by sign-in and sign-up.
 export function AuthShell({ title, lead, children, onSubmit }: { title: string; lead: string; children: React.ReactNode; onSubmit: (e: React.FormEvent) => void }) {
   return (
     <main className="relative grid min-h-dvh place-items-center overflow-hidden px-4 py-10">
-      <video className="absolute inset-0 h-full w-full object-cover opacity-70" src="/media/nebula-loop.mp4" poster="/media/nebula-loop.webp" autoPlay muted loop playsInline aria-hidden />
+      <Loop name="nebula" className="absolute inset-0 h-full w-full object-cover opacity-70" />
       <span className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,transparent_20%,rgb(8_8_10/0.85)_75%)]" aria-hidden />
       <Orb className="orb-float absolute top-1/2 left-1/2 aspect-square w-[min(120vw,760px)] -translate-x-1/2 -translate-y-1/2 opacity-60" />
       <form onSubmit={onSubmit} className="panel brackets rise relative w-full max-w-sm bg-bg/75 p-7">

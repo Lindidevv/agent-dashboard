@@ -22,6 +22,7 @@ import { listRooms } from "@/lib/rooms";
 import { planUsage } from "@/lib/usage";
 import { ago, cn } from "@/lib/utils";
 import { siteHealth } from "@/lib/website";
+import { swr } from "@/lib/swr";
 import { isOwner, vaultDir } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { page } from "@/lib/guard";
@@ -59,9 +60,10 @@ async function Home() {
   const brain = readBrainStatus();
   const [inbox, site, day, statuses] = await Promise.all([
     inboxItems().catch(() => [] as InboxItem[]),
-    siteHealth().catch(() => null),
+    // Outside status comes from a short-lived copy refreshed behind the page, never holding it up.
+    swr("site-health", () => siteHealth(), null as Awaited<ReturnType<typeof siteHealth>> | null),
     today().catch(() => null as Today | null),
-    agentStatuses().catch(() => [] as AgentStatus[]),
+    swr("agent-statuses", () => agentStatuses(), [] as AgentStatus[], { ttlMs: 30_000 }),
   ]);
 
   const debating = listRooms().filter((r) => r.status === "debating");

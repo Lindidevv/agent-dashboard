@@ -62,7 +62,7 @@ export function LearningView({ overview: initial, topics, session, terms, tab }:
   const pending = counts.pending > 0 || items.some((i) => i.learning?.reading);
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(() => void load(), 5000);
+    const t = setInterval(() => !document.hidden && void load(), 5000);
     return () => clearInterval(t);
   }, [pending, load]);
 

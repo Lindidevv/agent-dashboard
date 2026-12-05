@@ -34,7 +34,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
         .then((b: Group) => !stop && setG(b))
         .catch(() => {});
     void load();
-    const t = setInterval(load, 3000);
+    const t = setInterval(() => !document.hidden && void load(), 3000);
     return () => {
       stop = true;
       clearInterval(t);

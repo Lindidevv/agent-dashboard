@@ -22,7 +22,7 @@ export function useCoach(every = 30_000) {
   }, []);
   useEffect(() => {
     void load();
-    const t = setInterval(load, every);
+    const t = setInterval(() => !document.hidden && void load(), every);
     const back = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", back);
     return () => {

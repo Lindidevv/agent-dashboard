@@ -60,27 +60,33 @@ export async function today({ verifyCalendar = false }: { verifyCalendar?: boole
   let calendarUnverified = false;
   let events: CalEvent[] = [];
   let tomorrow: CalEvent[] = [];
-  if (calendarReadable()) {
-    try {
-      const a = await agenda(2, { strict: verifyCalendar });
-      tz = a.tz;
-      day = a.today;
-      events = a.events.filter((e) => eventOnDay(e, day, tz));
-      tomorrow = a.events.filter((e) => eventOnDay(e, addDays(day, 1), tz));
-    } catch (err) {
-      calendarUnverified = true;
-      errors.push(err instanceof Error ? err.message : String(err));
-    }
+  // Google and TickTick are asked at the same time (they used to wait on each other).
+  const [cal, tick] = await Promise.allSettled([
+    calendarReadable() ? agenda(2, { strict: verifyCalendar }) : Promise.resolve(null),
+    ticktickConnected() ? openTasks(tz, day) : Promise.resolve(null),
+  ]);
+  if (cal.status === "fulfilled" && cal.value) {
+    const a = cal.value;
+    tz = a.tz;
+    day = a.today;
+    events = a.events.filter((e) => eventOnDay(e, day, tz));
+    tomorrow = a.events.filter((e) => eventOnDay(e, addDays(day, 1), tz));
+  } else if (cal.status === "rejected") {
+    calendarUnverified = true;
+    errors.push(cal.reason instanceof Error ? cal.reason.message : String(cal.reason));
   }
-  if (ticktickConnected()) {
+  if (tick.status === "fulfilled" && tick.value) {
     try {
-      const tt = await openTasks(tz, day);
+      const tt = tick.value;
       importTickTick([...tt.overdue, ...tt.today, ...tt.inbox], day, tz);
-      // Tasks ticked here whose TickTick completion failed earlier: try again.
-      for (const x of listTodos().filter((x) => x.done && x.ticktick?.pending).slice(0, 5)) await completeInTickTick(x);
+      // Tasks ticked here whose TickTick completion failed earlier: tried again behind the page.
+      const pending = listTodos().filter((x) => x.done && x.ticktick?.pending).slice(0, 5);
+      if (pending.length) void (async () => { for (const x of pending) await completeInTickTick(x).catch(() => {}); })();
     } catch (err) {
       errors.push(`TickTick: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } else if (tick.status === "rejected") {
+    errors.push(`TickTick: ${tick.reason instanceof Error ? tick.reason.message : String(tick.reason)}`);
   }
   // Emails that ask Lind to do something become tasks (read by the runner, added here once each).
   try {

@@ -50,7 +50,7 @@ export default function CodexChat({ params }: { params: Promise<{ id: string }> 
       });
     }
     void poll();
-    const t = setInterval(poll, 5000);
+    const t = setInterval(() => !document.hidden && void poll(), 5000);
     return () => {
       stop = true;
       clearInterval(t);
