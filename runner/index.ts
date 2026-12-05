@@ -12,6 +12,7 @@ import { killTree, runAgent } from "./agents";
 import { brainTick } from "./brain";
 import { coachTick } from "./coach";
 import { goalReviewTick, mentorTick } from "./mentor";
+import { iowaitTick } from "./iowait";
 import { taskSyncTick } from "../lib/task-sync";
 import { libraryTick } from "./library";
 import { learningTick } from "./learning";
@@ -656,6 +657,7 @@ async function tick() {
     mailTick();
     taskSyncTick();
     monitorTick();
+    iowaitTick();
   } catch (e) {
     log("library", e instanceof Error ? e.message : e);
   }
