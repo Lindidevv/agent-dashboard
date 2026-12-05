@@ -14,6 +14,8 @@ const LABEL: Record<string, string> = {
   nemotron: "Nemotron",
   vault: "Vault",
   collector: "PC collector",
+  "github-issues": "GitHub PRs & issues",
+  calendar: "Calendar history",
 };
 
 export function BrainStrip({ status }: { status: BrainStatus }) {

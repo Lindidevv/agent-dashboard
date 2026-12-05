@@ -33,8 +33,10 @@ const context = (m: Mail) => ({ subject: m.subject.slice(0, 220), snippet: m.sni
 // FYI is sometimes the sorter's best fit for notices that still have a real deadline. Only queue
 // obvious follow-up signals here; the decision gate still has to verify a concrete request.
 const followUpNotice = /\b(action required|deadline|respond by|reply by|please (review|sign|confirm|submit)|afati|veprim i kërkuar|ju lutemi)\b/iu;
-const eligible = (m: Mail, pile?: string) => ACTION_PILES.has(pile ?? "")
-  || (pile === "fyi" && followUpNotice.test(`${m.subject} ${m.snippet}`));
+// 2026-12-05: personal mail sorted as FYI is checked too (the decision gate still needs evidence of a
+// real request); newsletters and community only with a clear follow-up signal; spam never.
+const eligible = (m: Mail, pile?: string) => ACTION_PILES.has(pile ?? "") || pile === "fyi"
+  || ((pile === "newsletters" || pile === "community") && followUpNotice.test(`${m.subject} ${m.snippet}`));
 const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 function hasEvidence(value: unknown, m: Mail, minimum: number) {
   if (typeof value !== "string") return false;
@@ -137,7 +139,7 @@ export function importImportantMailTasks(today: string): number {
 // Both processes can work from mail ingested by the runner. Cross-process ownership prevents two
 // classifications from racing or doubling provider requests during a deployment.
 export async function refreshImportantMailTasks(today: string) {
-  const release = tryFileLease("important-mail");
+  const release = tryFileLease("important-mail", { ttlMs: 20 * 60_000 });
   if (!release) return { classified: 0, added: 0 };
   try {
     let classified: number;

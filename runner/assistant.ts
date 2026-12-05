@@ -71,7 +71,7 @@ const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 async function todaysEvents(): Promise<CalEvent[]> {
   if (!calendarReadable()) return [];
   const s = st();
-  if (Date.now() - s.events.at > 5 * 60_000) {
+  if (Date.now() - s.events.at > 2 * 60_000) {
     const a = await agenda(1).catch(() => null);
     if (a) s.events = { at: Date.now(), list: a.events.filter((e) => !e.allDay && !e.planned) };
   }
@@ -102,20 +102,24 @@ export async function assistantTick(minute: string) {
   }
 
   const now = Date.now();
-  // Calendar events: 10 minutes before.
+  // Calendar events: 10 minutes before. A tick that froze across the start still sends it (up to 5
+  // minutes late, saying so) instead of dropping it; the notice key keeps it to one.
   for (const e of await todaysEvents()) {
     const start = Date.parse(e.start);
-    if (start - now <= 10 * 60_000 && start - now > 0)
+    if (start - now <= 10 * 60_000 && start - now > -5 * 60_000) {
+      const mins = Math.round((start - now) / 60_000);
+      const when = mins > 0 ? `In ${mins} min` : "Starting now";
       await notify({
         key: `coach:event:${e.id}:${e.start}`,
         kind: "coach",
-        title: `In ${Math.max(1, Math.round((start - now) / 60_000))} min: ${e.title}`,
+        title: `${when}: ${e.title}`,
         body: `${clockNow(tz, new Date(start))}–${clockNow(tz, new Date(e.end))}${e.location ? ` · ${e.location}` : ""}`,
-        push: { title: `${clockNow(tz, new Date(start))} · ${e.title}`, body: e.location ? `In 10 minutes · ${e.location}` : "In 10 minutes." },
+        push: { title: `${clockNow(tz, new Date(start))} · ${e.title}`, body: `${when}${e.location ? ` · ${e.location}` : "."}` },
         href: "/calendar",
         priority: 2,
         expiresAt: new Date(start + 30 * 60_000).toISOString(),
       });
+    }
   }
 
   // Task deadlines with a time: 30 minutes before, and when they pass.

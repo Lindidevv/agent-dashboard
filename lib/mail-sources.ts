@@ -109,6 +109,39 @@ async function imapClient(a: Pick<Account, "host" | "port" | "user" | "password"
   return client;
 }
 
+type Structure = { type?: string; encoding?: string; parameters?: Record<string, string>; childNodes?: Structure[] };
+// A short plain-text preview from the first text part fetched: transfer encoding undone, HTML stripped.
+export function imapPreview(structure: Structure | undefined, parts: Map<string, Buffer> | undefined): string {
+  if (!structure || !parts) return "";
+  let node: Structure | undefined = structure, key = "1";
+  if (node.childNodes?.length) {
+    node = node.childNodes[0];
+    if (node?.childNodes?.length) {
+      node = node.childNodes.find((c) => c.type === "text/plain") ?? node.childNodes[0];
+      key = "1.1";
+    }
+  }
+  const raw = parts.get(key);
+  if (!node || !raw || !/^text\//.test(node.type ?? "")) return "";
+  const enc = (node.encoding ?? "").toLowerCase();
+  let buf = raw;
+  if (enc === "base64") {
+    // A cut-off preview can end mid-quad: decode only whole quads.
+    const b = raw.toString("latin1").replace(/[^A-Za-z0-9+/]/g, "");
+    buf = Buffer.from(b.slice(0, b.length - (b.length % 4)), "base64");
+  } else if (enc === "quoted-printable")
+    buf = Buffer.from(raw.toString("latin1").replace(/=\r?\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1");
+  const charset = (node.parameters?.charset ?? "utf-8").toLowerCase();
+  let text: string;
+  try {
+    text = new TextDecoder(charset).decode(buf);
+  } catch {
+    text = buf.toString("utf8");
+  }
+  if (node.type === "text/html") text = text.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+  return text.replace(/\uFFFD/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 async function imapFor(a: Account): Promise<Mail[]> {
   const client = await imapClient(a, 30_000);
   const out: Mail[] = [];
@@ -116,7 +149,9 @@ async function imapFor(a: Account): Promise<Mail[]> {
   // UIDs are only unique within one UIDVALIDITY; a reset mailbox must not inherit old decisions.
   const validity = client.mailbox ? String(client.mailbox.uidValidity) : "0";
   try {
-    for await (const m of client.fetch({ since: WEEK() }, { envelope: true, flags: true, uid: true, bodyStructure: true })) {
+    // The first 2 KB of the text part, so the sorter and the task check see what the mail says (an empty
+    // snippet failed every evidence check). Part 1.1 covers a multipart/alternative inside a mixed mail.
+    for await (const m of client.fetch({ since: WEEK() }, { envelope: true, flags: true, uid: true, bodyStructure: true, bodyParts: [{ key: "1", start: 0, maxLength: 2048 }, { key: "1.1", start: 0, maxLength: 2048 }] })) {
       const f = m.envelope?.from?.[0];
       out.push({
         id: `${a.id}:${validity}.${m.uid}`,
@@ -124,7 +159,7 @@ async function imapFor(a: Account): Promise<Mail[]> {
         from: f?.name || f?.address || "",
         fromEmail: f?.address ?? "",
         subject: m.envelope?.subject || "(no subject)",
-        snippet: "",
+        snippet: imapPreview(m.bodyStructure, m.bodyParts),
         at: (m.envelope?.date ?? new Date()).toISOString(),
         unread: !m.flags?.has("\\Seen"),
         attachments: (m.bodyStructure?.childNodes ?? []).filter((p) => p.disposition === "attachment").map((p) => p.dispositionParameters?.filename ?? "attachment").slice(0, 4),

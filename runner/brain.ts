@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { BRAIN_DIR, brainInbox, ITEM_KEY, queueBrainItem, readBrainStatus, type BrainItem, type BrainStatus } from "../lib/brain";
+import { BRAIN_DIR, brainInbox, ITEM_KEY, queueBrainItem, readBrainStatus, setSourceStatus, type BrainItem } from "../lib/brain";
 import { codexBin } from "../lib/config";
 import { limited, nemotron, nvidiaModel, nvidiaReady } from "../lib/nvidia";
 import { redact } from "../lib/redact";
@@ -32,7 +32,8 @@ type State = {
   pages: Record<string, string>; // item key → vault-relative page path
   github: Record<string, Record<string, string>>; // repo → branch → last seen tip
   seenShas: Record<string, string[]>;
-  lastNightly?: string; // date
+  lastNightly?: string; // date the commits last loaded (repos untouched since then are skipped)
+  nightlyTried?: string; // date of the last attempt: one a day, whether it worked or not
   lastWeekly?: string; // date
   dashboardCursor?: string; // ISO time
 };
@@ -40,7 +41,7 @@ type State = {
 function readState(): State {
   try {
     const s = JSON.parse(fs.readFileSync(stateFile(), "utf8")) as Partial<State>;
-    return { pages: s?.pages ?? {}, github: s?.github ?? {}, seenShas: s?.seenShas ?? {}, lastNightly: s?.lastNightly, lastWeekly: s?.lastWeekly, dashboardCursor: s?.dashboardCursor };
+    return { pages: s?.pages ?? {}, github: s?.github ?? {}, seenShas: s?.seenShas ?? {}, lastNightly: s?.lastNightly, nightlyTried: s?.nightlyTried, lastWeekly: s?.lastWeekly, dashboardCursor: s?.dashboardCursor };
   } catch {
     return { pages: {}, github: {}, seenShas: {} };
   }
@@ -54,22 +55,7 @@ function writeState(s: State) {
 // ---------- status ----------
 
 function setStatus(source: string, patch: { ok?: boolean; error?: string; items?: number; note?: string }) {
-  const s: BrainStatus = readBrainStatus();
-  const cur = s.sources[source] ?? {};
-  const now = new Date().toISOString();
-  s.sources[source] = {
-    ...cur,
-    lastRun: now,
-    ...(patch.ok ? { lastOk: now, failures: 0, lastError: undefined } : {}),
-    ...(patch.error ? { failures: (cur.failures ?? 0) + 1, lastError: patch.error.slice(0, 400) } : {}),
-    ...(patch.items !== undefined ? { items: (cur.items ?? 0) + patch.items } : {}),
-    ...(patch.note !== undefined ? { note: patch.note } : {}),
-  };
-  s.updatedAt = now;
-  s.queue = queued().length;
-  fs.mkdirSync(BRAIN_DIR(), { recursive: true });
-  fs.writeFileSync(path.join(BRAIN_DIR(), "status.json.tmp"), JSON.stringify(s, null, 2));
-  fs.renameSync(path.join(BRAIN_DIR(), "status.json.tmp"), path.join(BRAIN_DIR(), "status.json"));
+  setSourceStatus(source, patch, queued().length);
 }
 
 let statusPageAt = 0;
@@ -509,11 +495,15 @@ async function step(codexSlot: { take: () => boolean; release: () => void }) {
   const now = new Date();
 
   // Nightly at 02:30 UTC: GitHub commits + dashboard chats into the queue.
-  if (state.lastNightly !== today() && (now.getUTCHours() > 2 || (now.getUTCHours() === 2 && now.getUTCMinutes() >= 30))) {
-    state.lastNightly = today(); // one attempt per day; failures show in the status and the Inbox
+  if ((state.nightlyTried ?? state.lastNightly) !== today() && (now.getUTCHours() > 2 || (now.getUTCHours() === 2 && now.getUTCMinutes() >= 30))) {
+    // One attempt per day; failures show in the status and the Inbox. The "since" stamp moves only once
+    // the commits loaded: it used to be set first, so every repo pushed yesterday was skipped as old.
+    state.nightlyTried = today();
     writeState(state);
     try {
       const n = await collectCommits(state);
+      state.lastNightly = today();
+      writeState(state);
       setStatus("github", { ok: true, items: n });
     } catch (e) {
       setStatus("github", { error: e instanceof Error ? e.message : String(e) });

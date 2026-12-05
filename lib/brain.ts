@@ -26,6 +26,27 @@ export type BrainItem = {
 export type SourceStatus = { lastRun?: string; lastOk?: string; items?: number; failures?: number; lastError?: string; note?: string };
 export type BrainStatus = { updatedAt?: string; queue?: number; sources: Record<string, SourceStatus>; redactions?: number };
 
+// One source's health on the Memory page. items adds up (brain passes); count replaces (a full sync).
+export function setSourceStatus(source: string, patch: { ok?: boolean; error?: string; items?: number; count?: number; note?: string }, queue?: number) {
+  const s: BrainStatus = readBrainStatus();
+  const cur = s.sources[source] ?? {};
+  const now = new Date().toISOString();
+  s.sources[source] = {
+    ...cur,
+    lastRun: now,
+    ...(patch.ok ? { lastOk: now, failures: 0, lastError: undefined } : {}),
+    ...(patch.error ? { failures: (cur.failures ?? 0) + 1, lastError: patch.error.slice(0, 400) } : {}),
+    ...(patch.items !== undefined ? { items: (cur.items ?? 0) + patch.items } : {}),
+    ...(patch.count !== undefined ? { items: patch.count } : {}),
+    ...(patch.note !== undefined ? { note: patch.note } : {}),
+  };
+  s.updatedAt = now;
+  if (queue !== undefined) s.queue = queue;
+  fs.mkdirSync(BRAIN_DIR(), { recursive: true });
+  fs.writeFileSync(path.join(BRAIN_DIR(), "status.json.tmp"), JSON.stringify(s, null, 2));
+  fs.renameSync(path.join(BRAIN_DIR(), "status.json.tmp"), path.join(BRAIN_DIR(), "status.json"));
+}
+
 export const ITEM_KEY = (i: Pick<BrainItem, "kind" | "id">) => `${i.kind}-${i.id}`.replace(/[^\w.-]/g, "_").slice(0, 120);
 
 // Latest version wins: a chat uploaded again before it was processed just replaces the queued copy.
