@@ -31,7 +31,13 @@ Return JSON: {"kind": "task"|"event", "title": string, "date": "YYYY-MM-DD"|null
     text,
     0,
   );
-  const hhmm = (v?: string | null) => (v && /^\d{1,2}:\d{2}$/.test(v) ? v.padStart(5, "0") : undefined);
+  // No answer from the model: say so (the words stay on the page) instead of saving a task that is
+  // just the whole dictation.
+  if (!p || typeof p.title !== "string" || !p.title.trim()) throw new Error("Couldn't sort that right now — your words are safe, try again in a minute.");
+  const hhmm = (v?: string | null) => {
+    const m = v ? /^(\d{1,2}):(\d{2})$/.exec(v) : null;
+    return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : undefined;
+  };
   const date = /^\d{4}-\d{2}-\d{2}$/.test(p?.date ?? "") ? p!.date! : undefined;
   const title = (p?.title || text).trim().slice(0, 120);
   let kind = p?.kind === "event" ? "event" : "task";

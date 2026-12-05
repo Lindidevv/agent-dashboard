@@ -2,7 +2,7 @@
 
 import { BookOpen, CalendarPlus, Check, Copy, Flag, LoaderCircle, Mic, Repeat, RotateCcw, Square, Target, TimerReset, ListTodo, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { SayDraft, SayItem, SayResult } from "@/lib/say";
 import { cn } from "@/lib/utils";
 import { useDictation } from "./transcribe-audio";
@@ -43,6 +43,8 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"" | "sorting">("");
   const [heard, setHeard] = useState("");
+  const [missed, setMissed] = useState(""); // what the sort left out, said out loud
+  const saveId = useRef("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const [results, setResults] = useState<(SayResult & { undone?: boolean })[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
@@ -64,6 +66,13 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       const out = await res.json().catch(() => null);
       if (!res.ok) throw new Error(out?.error ?? `error ${res.status}`);
       setHeard(out.heard ?? said);
+      saveId.current = "";
+      const left = (Array.isArray(out.leftOut) ? out.leftOut : []) as string[];
+      setMissed(
+        [left.length ? `Left out (not clearly in your words): ${left.join(", ")}.` : "", out.cut ? `The last ${out.cut} characters were past the limit and weren't read.` : ""]
+          .filter(Boolean)
+          .join(" "),
+      );
       setResults([]);
       const drafts = (out.drafts ?? []) as SayDraft[];
       setCards(drafts.map((d) => ({ ...d, keep: !d.dupOf && !d.vague && !d.unsure })));
@@ -86,12 +95,16 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
     if (!items.length) return setCards([]);
     setBusy("sorting");
     setErr("");
+    // Same id on a retry of the same save, so a dropped answer can't add everything twice.
+    if (!saveId.current) saveId.current = crypto.randomUUID();
     try {
-      const res = await fetch("/api/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) });
+      const res = await fetch("/api/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, requestId: saveId.current }) });
       const out = await res.json().catch(() => null);
       if (!res.ok) throw new Error(out?.error ?? `error ${res.status}`);
       setResults(out.results ?? []);
       setCards([]);
+      setMissed("");
+      saveId.current = "";
       router.refresh();
       if (out.refit) void fitToday(heard);
     } catch (e) {
@@ -233,6 +246,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       {cards.length > 0 && (
         <div className="border-t border-line px-3 py-3 sm:px-4">
           <p className="mb-2 line-clamp-2 px-1 text-[12px] text-faint">“{heard}”</p>
+          {missed && <p className="mb-2 px-1 text-[12px] text-warn" role="status">{missed}</p>}
           <ul className="flex flex-col gap-2">
             {cards.map((c, i) => {
               const Icon = ICON[c.item.kind];

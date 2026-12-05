@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { coachNow } from "@/lib/coach";
 import { readGoals } from "@/lib/goals";
-import { applySay, cleanItems, parseSay, SAY_MAX, touchesDay, undoSay, type Undo } from "@/lib/say";
+import { applySay, cleanItems, parseSay, SAY_MAX, touchesDay, undoSay, type SayItem, type Undo } from "@/lib/say";
+import { remembered, remember } from "@/lib/idempotency";
 import { guarded } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -11,20 +12,28 @@ export const dynamic = "force-dynamic";
 // checked again and carried out, each with an undo. DELETE { undo } takes one back. Voice is
 // transcribed first by /api/transcribe (mode=say) on the page.
 async function POST_(request: Request) {
-  const body = (await request.json().catch(() => null)) as { text?: unknown; items?: unknown; from?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { text?: unknown; items?: unknown; from?: unknown; requestId?: unknown } | null;
   try {
     if (Array.isArray(body?.items)) {
+      // A save sent twice (a retry on a flaky connection) is carried out once.
+      const rid = typeof body.requestId === "string" ? body.requestId : "";
+      const seen = rid ? remembered("say", rid) : null;
+      if (seen) return NextResponse.json(seen);
       const items = cleanItems(body.items, coachNow().day, new Set(readGoals().filter((g) => !g.done).map((g) => g.id)));
       if (!items.length) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
       const results = await applySay(items);
       // Anything for today: the page then asks /api/plan/fit to fit the day around it.
       const refit = touchesDay(items.filter((_, i) => !results[i]?.error), coachNow().day);
+      if (rid) remember("say", rid, { results, refit });
       return NextResponse.json({ results, refit });
     }
-    const text = String(body?.text ?? "").trim().slice(0, SAY_MAX);
+    const full = String(body?.text ?? "").trim();
+    const text = full.slice(0, SAY_MAX);
     if (!text) return NextResponse.json({ error: "Say or type what to add." }, { status: 400 });
-    const drafts = await parseSay(text, body?.from === "goals" ? "goals" : "today");
-    return NextResponse.json({ heard: text, drafts });
+    const dropped: SayItem[] = [];
+    const drafts = await parseSay(text, body?.from === "goals" ? "goals" : "today", dropped);
+    // What was left out is said, not silent: items it couldn't find in his words, and text past the limit.
+    return NextResponse.json({ heard: text, drafts, leftOut: dropped.map((d) => d.title), ...(full.length > text.length ? { cut: full.length - text.length } : {}) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 502 });
   }

@@ -226,12 +226,17 @@ export function saveRecap(r: Recap) {
 
 // Today's timed calendar events as busy minutes (so "Plan into today" never lands on a class).
 export async function calendarBusy(): Promise<[number, number][]> {
-  const { agenda, calendarConnected } = await import("./calendar");
+  return (await calendarBusyOrNull(false)) ?? [];
+}
+// The same, but a calendar that is connected and couldn't be read gives null: unknown is not free.
+export async function calendarBusyOrNull(strict = true): Promise<[number, number][] | null> {
+  const { agenda } = await import("./calendar");
   if (!calendarReadable()) return [];
   const tz = coachTz();
   const day = dayString(tz);
-  const a = await agenda(1).catch(() => null);
-  return (a?.events ?? [])
+  const a = await agenda(1, { strict }).catch(() => null);
+  if (!a) return strict ? null : [];
+  return (a.events ?? [])
     .filter((e) => !e.allDay && !e.planned && dayString(tz, new Date(e.start)) === day)
     .map((e) => [toMin(clockNow(tz, new Date(e.start))), Math.max(toMin(clockNow(tz, new Date(e.start))) + 5, dayString(tz, new Date(e.end)) === day ? toMin(clockNow(tz, new Date(e.end))) : 24 * 60)] as [number, number]);
 }
