@@ -352,3 +352,53 @@ test("calendars on a later directory page still reserve their appointments", asy
     forgetCreds();
   }
 });
+
+test("preview and Apply leave a future pinned block untouched", async (ctx) => {
+  setClock(ctx, "08:00");
+  const { addBlock } = await import("../lib/plan-store");
+  const pin = addBlock(DAY, { title: "Keep this exact time", start: "08:00", length: 30, pinned: true, kind: "focus" });
+  const todo = addTodo({ title: "Place after my pinned block", day: DAY, estimateMin: 30 });
+  try {
+    const proposal = await draft();
+    assert.equal(proposal.blocks.find((b) => b.taskId === todo.id)?.start, "08:30");
+    assert.equal((await apply(proposal)).status, 200);
+    const stored = readPlan(DAY)?.blocks.find((b) => b.id === pin.id);
+    assert.equal(stored?.status, "planned");
+    assert.equal(stored?.pinned, true);
+    assert.equal(stored?.start, "08:00");
+  } finally {
+    removeTodo(todo.id);
+    restorePlan(DAY, null);
+  }
+});
+
+test("Fit with a verified full calendar clears stale reservations, not tasks or pins", async (ctx) => {
+  setClock(ctx, "08:00");
+  const { POST: FIT } = await import("../app/api/plan/fit/route");
+  const { addBlock } = await import("../lib/plan-store");
+  const { listTodos } = await import("../lib/todos");
+  const todo = addTodo({ title: "Keep this task open", day: DAY, estimateMin: 30 });
+  savePlan(DAY, [{ blockId: "stale-open", title: todo.title, taskId: todo.id, kind: "task", start: "09:00", end: "09:30" }]);
+  addBlock(DAY, { title: "Keep my pinned time", start: "10:00", length: 30, pinned: true, kind: "focus" });
+  saveCreds({ client_id: "test", client_secret: "test", refresh_token: "test" });
+  events = [calendarEvent("entire working day", `${DAY}T08:00:00Z`, `${DAY}T12:00:00Z`)];
+  const req = () => new Request("http://fixture.test/api/plan/fit", { method: "POST", body: "{}" });
+  try {
+    calendarError = true;
+    assert.equal((await FIT(req())).status, 503);
+    assert.ok(readPlan(DAY)?.blocks.some((b) => b.id === "stale-open"));
+    calendarError = false;
+    const response = await FIT(req());
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).summary, /cleared.*kept.*tasks/i);
+    assert.ok(!readPlan(DAY)?.blocks.some((b) => b.id === "stale-open"));
+    assert.ok(readPlan(DAY)?.blocks.some((b) => b.pinned && b.status === "planned"));
+    assert.ok(listTodos().some((t) => t.id === todo.id && !t.done));
+  } finally {
+    calendarError = false;
+    events = [];
+    forgetCreds();
+    removeTodo(todo.id);
+    restorePlan(DAY, null);
+  }
+});

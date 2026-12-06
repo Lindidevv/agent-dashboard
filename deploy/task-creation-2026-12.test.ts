@@ -102,3 +102,49 @@ test("idempotency: the same save id gives back the first answer", async () => {
   remember("say", "../../etc", { x: 1 });
   assert.equal(remembered("say", "../../etc"), null);
 });
+
+test("Say it route: a phone retry cannot create a second event while the first save is pending", async () => {
+  const { POST } = await import("../app/api/say/route");
+  const { coachNow } = await import("../lib/coach");
+  const { saveCreds, forgetCreds } = await import("../lib/calendar");
+  saveCreds({ client_id: "fake", client_secret: "fake", refresh_token: "fake" });
+  let started!: () => void;
+  const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let events = 0;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "fake", expires_in: 3600 });
+    if (url.hostname !== "www.googleapis.com") throw new Error("Unexpected request");
+    if (init?.method === "POST" && url.pathname.endsWith("/events")) {
+      const id = ++events;
+      if (id === 1) { started(); await pending; }
+      return Response.json({ id: String(id) });
+    }
+    return Response.json({ timeZone: "UTC" });
+  }) as typeof fetch;
+  const request = () => new Request("http://fixture.test/api/say", { method: "POST", body: JSON.stringify({
+    requestId: "go-retry-phone-001",
+    items: [{ kind: "event", title: "Test appointment", date: coachNow().day, start: "10:00", end: "11:00" }],
+  }) });
+  const first = POST(request());
+  try {
+    await Promise.race([firstStarted, first.then(() => { throw new Error("The event was not sent"); })]);
+    const overlap = await POST(request());
+    assert.equal(overlap.status, 409);
+    assert.equal(events, 1);
+    release();
+    const completed = await first;
+    const replay = await POST(request());
+    assert.equal(completed.status, 200);
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), await completed.json());
+    assert.equal(events, 1);
+  } finally {
+    release();
+    await first;
+    globalThis.fetch = realFetch;
+    forgetCreds();
+  }
+});

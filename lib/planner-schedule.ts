@@ -35,7 +35,7 @@ export function planRevision(plan: DayPlan | null): string {
 export function protectedPlanBlocks(plan: DayPlan | null, now: Date, tz: string): PlanBlock[] {
   const cutoff = dateAndMinute(now, tz)?.minute ?? 0;
   return activeBlocks(plan)
-    .filter((b) => b.status === "running" || b.status === "done" || minuteOf(b.end) <= cutoff)
+    .filter((b) => b.pinned || b.startedAt || b.status === "running" || b.status === "done" || minuteOf(b.end) <= cutoff)
     .map(({ id, start, end, title, kind, projectId, taskId, goalId }) =>
       ({ blockId: id, start, end, title, kind, projectId, taskId, goalId }));
 }

@@ -12,6 +12,7 @@ async function POST_(request: Request) {
   const note = String(((await request.json().catch(() => null)) as { note?: unknown } | null)?.note ?? "").slice(0, 8000);
   try {
     const r = await fitDay(note);
+    if (r.reason === "calendar-unverified") return NextResponse.json({ ...r }, { status: 503 });
     if (r.error && r.error !== "no blocks") return NextResponse.json({ ...r }, { status: 409 });
     return NextResponse.json(r);
   } catch (e) {

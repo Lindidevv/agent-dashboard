@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { coachNow } from "@/lib/coach";
 import { readGoals } from "@/lib/goals";
 import { applySay, cleanItems, parseSay, SAY_MAX, touchesDay, undoSay, type SayItem, type Undo } from "@/lib/say";
-import { remembered, remember } from "@/lib/idempotency";
+import { tryFileLease } from "@/lib/async-file-lease";
+import { validRequestId, remembered, remember } from "@/lib/idempotency";
 import { guarded } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -15,17 +16,24 @@ async function POST_(request: Request) {
   const body = (await request.json().catch(() => null)) as { text?: unknown; items?: unknown; from?: unknown; requestId?: unknown } | null;
   try {
     if (Array.isArray(body?.items)) {
-      // A save sent twice (a retry on a flaky connection) is carried out once.
-      const rid = typeof body.requestId === "string" ? body.requestId : "";
+      // Reserve the save before the first write, including across web processes. A retry
+      // after completion returns the receipt; a retry during the save must not write again.
+      const rid = body.requestId;
+      if (rid !== undefined && !validRequestId(rid)) return NextResponse.json({ error: "Invalid save ID." }, { status: 400 });
       const seen = rid ? remembered("say", rid) : null;
       if (seen) return NextResponse.json(seen);
-      const items = cleanItems(body.items, coachNow().day, new Set(readGoals().filter((g) => !g.done).map((g) => g.id)));
-      if (!items.length) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
-      const results = await applySay(items);
-      // Anything for today: the page then asks /api/plan/fit to fit the day around it.
-      const refit = touchesDay(items.filter((_, i) => !results[i]?.error), coachNow().day);
-      if (rid) remember("say", rid, { results, refit });
-      return NextResponse.json({ results, refit });
+      const release = rid ? tryFileLease(`say-save-${rid}`) : null;
+      if (rid && !release) return NextResponse.json({ error: "This save is still running. Tap Add again in a moment to check it." }, { status: 409 });
+      try {
+        const existing = rid ? remembered("say", rid) : null;
+        if (existing) return NextResponse.json(existing);
+        const items = cleanItems(body.items, coachNow().day, new Set(readGoals().filter((g) => !g.done).map((g) => g.id)));
+        if (!items.length) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
+        const results = await applySay(items);
+        const refit = touchesDay(items.filter((_, i) => !results[i]?.error), coachNow().day);
+        if (rid) remember("say", rid, { results, refit });
+        return NextResponse.json({ results, refit });
+      } finally { release?.(); }
     }
     const full = String(body?.text ?? "").trim();
     const text = full.slice(0, SAY_MAX);

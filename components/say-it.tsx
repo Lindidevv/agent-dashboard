@@ -121,7 +121,10 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       const res = await fetch("/api/plan/fit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note }) });
       const out = await res.json().catch(() => null);
       if (!res.ok) throw new Error(out?.error === "changed" ? "Your plan changed meanwhile — tap Fit again." : (out?.summary ?? out?.error ?? `error ${res.status}`));
-      setFit({ state: "done", text: out.blocks ? `${out.blocks} block${out.blocks === 1 ? "" : "s"} placed. ${out.summary ?? ""}` : (out.summary ?? "Your day already had room for it.") });
+      const summary = out.summary ?? "No new time blocks were placed.";
+      setFit(out.calendarError
+        ? { state: "failed", text: "The plan was saved in Today, but it couldn't sync to Google Calendar." }
+        : { state: "done", text: out.blocks ? `${out.blocks} block${out.blocks === 1 ? "" : "s"} placed. ${summary}` : summary });
       router.refresh();
     } catch (e) {
       setFit({ state: "failed", text: `Saved, but the day wasn't re-planned: ${e instanceof Error ? e.message : e}` });
