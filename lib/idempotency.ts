@@ -8,6 +8,7 @@ import { dataDir } from "./tenant";
 
 const KEEP_MS = 24 * 3600_000;
 const ID = /^[A-Za-z0-9_-]{8,80}$/;
+export const validRequestId = (id: unknown): id is string => typeof id === "string" && ID.test(id);
 const dir = (scope: string) => path.join(dataDir(), "idempotency", scope);
 
 export function remembered<T = unknown>(scope: string, id: string): T | null {

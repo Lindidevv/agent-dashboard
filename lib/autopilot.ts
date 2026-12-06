@@ -4,6 +4,8 @@ import { calendarConnected, replacePlan, type PlanBlock } from "./calendar";
 import { clockNow, coachNow, coachTz, dayProgress } from "./coach";
 
 import { withLock } from "./file-lock";
+import { tryFileLease } from "./async-file-lease";
+import { planRevision } from "./planner-schedule";
 import { activeBlocks, readPlan, restorePlan, savePlanIf, type DayPlan, type StoredBlock } from "./plan-store";
 import { planDay, writePlanNote, type PlanReason } from "./planner";
 import { agendaTasks, setTodoDays, todosFor } from "./todos";
@@ -101,72 +103,96 @@ async function apply(day: string, guard: (current: DayPlan | null) => PlanBlock[
 
 // What a re-plan must not move: his pinned blocks, what's done or running, and history (anything over
 // that isn't a plain unstarted plan — those drop out as missed, the rest of the day is planned again).
-const fixedBlock = (now: string) => (b: StoredBlock) => !!b.pinned || b.status === "done" || b.status === "running" || (b.status !== "planned" && b.end <= now);
+const fixedBlock = (now: string) => (b: StoredBlock) => !!b.pinned || !!b.startedAt || b.status === "done" || b.status === "running" || (b.status !== "planned" && b.end <= now);
 
+type BeginCommit = () => boolean;
 type Fit = { blocks: number; summary: string; model: string; error?: string; calendarError?: string; kept: number; reason?: PlanReason; left?: number };
 // Plan the rest of `day` from now around the fixed blocks. `keepAll` (the morning) also keeps every
 // block already on the plan, so a plan he made the night before is filled in, not replaced.
-async function refit(day: string, note: string, label: string, snapshot: Step | "fit", keepAll = false): Promise<Fit> {
+async function refit(day: string, note: string, label: string, snapshot: Step | "fit", beginCommit: BeginCommit, keepAll = false): Promise<Fit> {
   const at = new Date().toISOString();
   const now = clockNow();
   const fixed = keepAll ? () => true : fixedBlock(now);
-  const keep = activeBlocks(readPlan(day)).filter(fixed).map(asPlanBlock);
+  const base = readPlan(day);
+  const revision = planRevision(base);
+  const keep = activeBlocks(base).filter(fixed).map(asPlanBlock);
   const plan = await planDay(note, { useSol: true, keep, skipMissedToday: !keepAll });
   if (plan.day !== day) return { blocks: 0, kept: keep.length, summary: "The planner saved no changes because the date changed.", model: plan.model, error: "day-changed" };
   const fresh = plan.blocks.filter((b) => !keep.some((k) => k.blockId === b.blockId));
-  if (!fresh.length) return { blocks: 0, kept: keep.length, summary: plan.summary || "No free time left to plan.", model: plan.model, error: "no blocks", reason: plan.reason, left: plan.left };
-  // Against the plan as it is now: anything started, finished, pinned or added by hand while Sol was
-  // thinking stays, and new blocks that would overlap it are left out.
-  const r = await apply(
-    day,
-    (current) => {
-      const ids = new Set(plan.blocks.map((b) => b.blockId));
-      const stay = activeBlocks(current)
-        .filter((b) => !ids.has(b.id) && (fixed(b) || b.updatedAt! > at))
-        .map(asPlanBlock);
-      const clash = (x: PlanBlock) => stay.some((s) => toMin(x.start) < toMin(s.end) && toMin(x.end) > toMin(s.start));
-      return [...stay, ...plan.blocks.filter((b) => keep.some((k) => k.blockId === b.blockId) || !clash(b))].sort((a, z) => a.start.localeCompare(z.start));
-    },
-    plan.summary,
-    label,
-    snapshot,
-    now,
-  );
-  if (!r) return { blocks: 0, kept: keep.length, summary: "The plan changed while I was working on it.", model: plan.model, error: "changed" };
-  return { blocks: r.blocks.length - keep.length, kept: keep.length, summary: plan.summary, model: plan.model, calendarError: r.calendarError };
+  const replaceFrom = clockNow();
+  const clearing = !fresh.length && !keepAll && (plan.reason === "no-free-time" || plan.reason === "nothing-new")
+    && activeBlocks(base).some((b) => !fixed(b) && b.status === "planned" && b.start >= replaceFrom);
+  if (!fresh.length && !clearing) return { blocks: 0, kept: keep.length, summary: plan.summary || "No free time left to plan.", model: plan.model, error: "no blocks", reason: plan.reason, left: plan.left };
+  const summary = clearing ? `${plan.summary} Cleared old time blocks and kept the tasks on your list.` : plan.summary;
+  const changed = { blocks: 0, kept: keep.length, summary: "The plan changed while I was working on it. Tap Fit again.", model: plan.model, error: "changed" };
+  // The web app and runner are separate processes. Re-check the original revision under the
+  // plan lock and do not overlap the plan, vault and calendar commit of two autopilot runs.
+  if (!beginCommit()) return changed;
+  const release = tryFileLease(`refit-commit-${day}`);
+  if (!release) return changed;
+  try {
+    const r = await apply(
+      day,
+      (current) => {
+        if (coachNow().day !== day || planRevision(current) !== revision) return null;
+        const ids = new Set(plan.blocks.map((b) => b.blockId));
+        const stay = activeBlocks(current)
+          .filter((b) => !ids.has(b.id) && (fixed(b) || b.updatedAt! > at))
+          .map(asPlanBlock);
+        const clash = (x: PlanBlock) => stay.some((s) => toMin(x.start) < toMin(s.end) && toMin(x.end) > toMin(s.start));
+        return [...stay, ...plan.blocks.filter((b) => keep.some((k) => k.blockId === b.blockId) || !clash(b))].sort((a, z) => a.start.localeCompare(z.start));
+      },
+      summary,
+      label,
+      snapshot,
+      replaceFrom,
+    );
+    if (!r) return changed;
+    return { blocks: r.blocks.length - keep.length, kept: keep.length, summary, model: plan.model, calendarError: r.calendarError };
+  } finally { release(); }
 }
 
 // After a voice save (or "Fit my day"): the rest of today, re-planned around everything he fixed.
 export async function fitDay(note: string): Promise<Fit> {
   const day = coachNow().day;
   const said = note.trim() ? `What he just said (plan the rest of today with it): ${note.trim().slice(0, 4000)}` : "Fit the rest of today around what's fixed.";
-  return withRefit(day, () => refit(day, said, "Fitted to what you said", "fit"));
+  return withRefit(day, (begin) => refit(day, said, "Fitted to what you said", "fit", begin));
 }
 
-// One re-plan per account at a time: a second request waits for the first instead of racing it.
-// A re-plan that hangs (a model that never answers) used to block every later one for that account;
-// past REFIT_MS the waiting one goes ahead and the hung one's result is thrown away by the plan guard.
+// Queue planning per account/day. A timeout invalidates only the draft, not a commit already
+// in progress. Waiting for that commit keeps the plan, vault and calendar writes in order.
 const running = new Map<string, Promise<Fit>>();
 const REFIT_MS = () => Number(process.env.REFIT_TIMEOUT_MS) || 12 * 60_000;
-const timeoutFit = (ms: number) =>
-  new Promise<Fit>((resolve) => setTimeout(() => resolve({ blocks: 0, kept: 0, summary: "Planning took too long and was stopped.", model: "—", error: "timeout" }), ms).unref?.());
-export async function withRefit(day: string, fn: () => Promise<Fit>): Promise<Fit> {
+export async function withRefit(day: string, fn: (beginCommit: BeginCommit) => Promise<Fit>): Promise<Fit> {
   const key = `${dataDir()}:${day}`;
   const prev = running.get(key);
-  const next = (prev ? Promise.race([prev.catch(() => null), timeoutFit(REFIT_MS())]) : Promise.resolve()).then(() => Promise.race([fn(), timeoutFit(REFIT_MS())]));
+  const next = (prev ? prev.catch(() => null) : Promise.resolve()).then(async () => {
+    let timer!: ReturnType<typeof setTimeout>;
+    let expired = false;
+    const deadline = new Promise<Fit>((resolve) => {
+      timer = setTimeout(() => {
+        expired = true;
+        resolve({ blocks: 0, kept: 0, summary: "Planning took too long. Your existing plan was not changed.", model: "—", error: "timeout" });
+      }, REFIT_MS());
+    });
+    const beginCommit = () => {
+      if (expired) return false;
+      clearTimeout(timer);
+      return true;
+    };
+    try { return await Promise.race([fn(beginCommit), deadline]); }
+    finally { clearTimeout(timer); }
+  });
   running.set(key, next);
-  try {
-    return await next;
-  } finally {
-    if (running.get(key) === next) running.delete(key);
-  }
+  try { return await next; }
+  finally { if (running.get(key) === next) running.delete(key); }
 }
 
 export async function runMorning(): Promise<StepLog> {
   const day = coachNow().day;
   const at = new Date().toISOString();
   const t = todosFor(day);
-  const r = await withRefit(day, () => refit(day, "Autopilot morning plan: plan the whole day.", "Planned by Autopilot (morning)", "morning", true));
+  const r = await withRefit(day, (begin) => refit(day, "Autopilot morning plan: plan the whole day.", "Planned by Autopilot (morning)", "morning", begin, true));
   if (r.error === "day-changed") return logged(day, "morning", { at, summary: r.summary, skipped: "day-changed" });
   // Everything already has a place (he planned it himself): nothing to add, which isn't a failure.
   // Only when there was truly nothing left to place: an unreadable calendar or a day with no room for
@@ -184,7 +210,7 @@ export async function runMidday(): Promise<StepLog> {
   const p = await dayProgress();
   if (!blocks.length && !p.tasksTotal) return logged(day, "midday", { at, summary: "Nothing planned and no tasks — nothing to re-plan.", skipped: "empty" });
   const note = `Autopilot midday re-plan. ${p.percent}% of today's work is done (aim ~${p.expected}%), ${p.workLeftMin} minutes of task work left and ${p.freeMin} free minutes before the day ends.${p.overloadMin ? " It doesn't all fit: keep the most important, leave the rest out and say what was left out." : ""} Plan only from now on.`;
-  const r = await withRefit(day, () => refit(day, note, "Re-planned by Autopilot (midday)", "midday"));
+  const r = await withRefit(day, (begin) => refit(day, note, "Re-planned by Autopilot (midday)", "midday", begin));
   if (r.error === "day-changed") return logged(day, "midday", { at, summary: r.summary, skipped: "day-changed" });
   if (r.error) return logged(day, "midday", { at, summary: r.summary || "No free time left to re-plan.", error: r.error, failed: true, model: r.model });
   return logged(day, "midday", { at, summary: r.summary, blocks: r.blocks, model: r.model, error: r.calendarError, calendarPending: !!r.calendarError });

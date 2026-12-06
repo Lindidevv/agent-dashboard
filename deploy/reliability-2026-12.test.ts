@@ -69,3 +69,57 @@ test("a hung re-plan doesn't block the next one", async () => {
   assert.ok(Date.now() - t < 2000);
   assert.equal((await hung).error, "timeout");
 });
+
+test("a timed-out replan cannot commit after the newer one", async (ctx) => {
+  const { withRefit } = await import("../lib/autopilot");
+  ctx.mock.timers.enable({ apis: ["setTimeout"] });
+  const writes: string[] = [];
+  const outcome = { blocks: 1, kept: 0, summary: "ok", model: "test" };
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  let finished!: () => void;
+  const finishedA = new Promise<void>((resolve) => { finished = resolve; });
+  const old = withRefit("2026-12-06", async (beginCommit) => {
+    await waiting;
+    if (beginCommit?.() !== false) writes.push("A");
+    finished();
+    return outcome;
+  });
+  await Promise.resolve();
+  ctx.mock.timers.tick(300);
+  assert.equal((await old).error, "timeout");
+  await withRefit("2026-12-06", async (beginCommit) => {
+    if (beginCommit?.() !== false) writes.push("B");
+    return outcome;
+  });
+  release();
+  await finishedA;
+  assert.deepEqual(writes, ["B"]);
+});
+
+test("a commit in progress keeps its place until Calendar catches up", async (ctx) => {
+  const { withRefit } = await import("../lib/autopilot");
+  ctx.mock.timers.enable({ apis: ["setTimeout"] });
+  const writes: string[] = [];
+  const outcome = { blocks: 1, kept: 0, summary: "ok", model: "test" };
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const first = withRefit("2026-12-06", async (beginCommit) => {
+    beginCommit?.();
+    writes.push("A starts");
+    await waiting;
+    writes.push("A ends");
+    return outcome;
+  });
+  await Promise.resolve();
+  const next = withRefit("2026-12-06", async (beginCommit) => {
+    beginCommit?.();
+    writes.push("B");
+    return outcome;
+  });
+  ctx.mock.timers.tick(300);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try { assert.deepEqual(writes, ["A starts"]); } finally { release(); }
+  await Promise.all([first, next]);
+  assert.deepEqual(writes, ["A starts", "A ends", "B"]);
+});

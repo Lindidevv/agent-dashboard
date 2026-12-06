@@ -205,7 +205,7 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
   const asOf = new Date();
   const finishSlots = freeSlots(t, asOf, busy);
   if (!finishSlots.length) return { ...meta, blocks: existing, summary: "No free time left today.", model: "—", reason: "no-free-time" };
-  const inProgress = new Set(current?.blocks.filter((b) => b.status === "done" || b.status === "running").map((b) => b.id));
+  const inProgress = new Set(current?.blocks.filter((b) => b.pinned || b.startedAt || b.status === "done" || b.status === "running").map((b) => b.id));
   // Old, unstarted reservations remain in history, but they did not do work on a task.
   const credited = opts.keep ? keep : keep.filter((b) => inProgress.has(b.blockId));
   const result = draftSchedule(t.today, finishSlots, tasksAt(todosFor(t.today), asOf), credited, new Set(t.goals.map((g) => g.id)), out?.blocks, t.goals);
