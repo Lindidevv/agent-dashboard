@@ -150,7 +150,13 @@ async function listCalendarPages<T>(q: URLSearchParams, read: (query: URLSearchP
     } while (token);
   } catch (error) {
     if (requireFirstPage && !token) throw error;
-    if (strict) throw new Error("A connected calendar could not be read completely.");
+    if (strict) {
+      const reason = error instanceof Error ? error.message : "";
+      if (/sign-in expired/i.test(reason)) throw new Error("Google sign-in expired.");
+      if (/secondary Google/i.test(reason)) throw new Error("A secondary Google calendar is unavailable.");
+      if (/insufficient|forbidden|permission|\b403\b/i.test(reason)) throw new Error("Google Calendar access denied.");
+      throw new Error("A connected calendar could not be read completely.");
+    }
   }
   return items.filter(Boolean);
 }
@@ -198,7 +204,7 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
       .map(async (a) => {
         const events = await listCalendarPages<GEvent>(query(), async (q) => {
           const res = await fetch(`${API}/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${await googleToken(a)}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
-          if (!res.ok) throw new Error("Calendar not available");
+          if (!res.ok) throw new Error("A secondary Google calendar is unavailable.");
           return (await res.json()) as CalendarPage<GEvent>;
         }, strict);
         return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, calendar: a.email }));

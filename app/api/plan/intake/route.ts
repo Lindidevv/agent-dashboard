@@ -17,7 +17,7 @@ const DRAFT = "day-intake-draft", RECEIPT = "day-intake-receipt";
 const fail = (error: string, status: number) => Response.json({ error }, { status });
 const changed = "Your day changed after this preview. Preview again before saving.";
 
-type Draft = { day: string; tz: string; revision: string; items: DayItem[]; placement: ReturnType<typeof buildDayIntake> };
+type Draft = { day: string; tz: string; revision: string; items: DayItem[]; unresolved: string[]; clarifications: string[]; placement: ReturnType<typeof buildDayIntake> };
 type Receipt = { day: string; tasks: number; newTasks: number; blocks: number; calendar: "synced" | "pending" | "not-connected" | "not-needed"; vault: boolean };
 function preview(body: { note?: unknown }) {
   if (typeof body.note !== "string" || !body.note.trim()) return fail("Write or dictate what you want to do today.", 400);
@@ -26,12 +26,22 @@ function preview(body: { note?: unknown }) {
 }
 async function makePreview(note: string) {
   const cal = await dayCalendar();
-  const { items, unresolved } = await extractDayItems(note, cal.today);
+  return showPreview(cal, await extractDayItems(note, cal.today));
+}
+function showPreview(cal: Awaited<ReturnType<typeof dayCalendar>>, parsed: Awaited<ReturnType<typeof extractDayItems>>) {
+  const { items, unresolved, clarifications } = parsed;
   const current = readPlan(cal.today);
   const placement = buildDayIntake(items, cal, current, listTodos());
   const draftId = randomUUID();
-  if (items.length) remember(DRAFT, draftId, { day: cal.today, tz: cal.tz, revision: planRevision(current), items, placement } satisfies Draft);
-  return Response.json({ draftId, day: cal.today, items, unresolved, ...placement, calendarVerified: cal.verified, calendarConnected: cal.connected });
+  if (items.length) remember(DRAFT, draftId, { day: cal.today, tz: cal.tz, revision: planRevision(current), items, unresolved, clarifications, placement } satisfies Draft);
+  return Response.json({ draftId, day: cal.today, items, unresolved, clarifications, ...placement, calendarIssue: cal.issue, calendarVerified: cal.verified, calendarConnected: cal.connected });
+}
+async function retryPreview(draftId: string) {
+  const prior = remembered<Draft>(DRAFT, draftId);
+  if (!prior) return fail("This preview expired. Preview your note again.", 409);
+  const cal = await dayCalendar();
+  if (cal.today !== prior.day) return fail(changed, 409);
+  return showPreview(cal, { items: prior.items, unresolved: prior.unresolved ?? [], clarifications: prior.clarifications ?? [] });
 }
 
 async function confirm(draftId: string) {
@@ -90,11 +100,12 @@ async function confirm(draftId: string) {
 }
 
 export const POST = guarded(async (req) => {
-  const body = (await req.json().catch(() => null)) as { note?: unknown; draftId?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { note?: unknown; draftId?: unknown; retryCalendar?: unknown } | null;
   if (!body) return fail("No plan was received.", 400);
   try {
     if (body.draftId === undefined) return await preview(body);
-    return validRequestId(body.draftId) ? await confirm(body.draftId) : fail("Invalid preview.", 400);
+    if (!validRequestId(body.draftId)) return fail("Invalid preview.", 400);
+    return body.retryCalendar === true ? await retryPreview(body.draftId) : await confirm(body.draftId);
   } catch {
     return fail("Couldn't finish saving or previewing the plan. Your words are still in the form. Try again.", 500);
   }

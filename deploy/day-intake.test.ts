@@ -59,7 +59,7 @@ const preview = async (body: string) => {
 test.after(() => { globalThis.fetch = realFetch; forgetCreds(); fs.rmSync(process.env.DATA_DIR!, { recursive: true, force: true }); });
 
 test("literal English and Albanian ranges, clear deadlines, and invalid clocks", () => {
-  assert.deepEqual(dayClauses(note).map(localDayItem).map((x) => [x?.title, x?.start, x?.minutes, x?.deadline]), [
+  assert.deepEqual(dayClauses(note).map((line) => localDayItem(line)).map((x) => [x?.title, x?.start, x?.minutes, x?.deadline]), [
     ["breakfast", "07:30", 45, undefined], ["Study databases", "09:30", 120, undefined],
     ["send the proposal", undefined, 30, "16:00"], ["Finish the trailer", undefined, 90, undefined],
   ]);
@@ -154,4 +154,53 @@ test("calendar read failure allows tasks without guessing at free time", async (
     const saved = await (await request({ draftId: draft.draftId })).json();
     assert.deepEqual([saved.newTasks, saved.blocks, saved.calendar], [1, 0, "not-needed"]);
   } finally { readFails = false; }
+});
+
+test("spoken full-day narrative preserves subject, final range and ordered evening", async () => {
+  const { readDayNarrative } = await import("../lib/day-intake");
+  const parsed = readDayNarrative(
+    "Okay, I need to wake up at 9am, and from there I need to get ready for school and eat breakfast until 10am. " +
+    "From there, 10.30am till probably 1.30am to learn about the database exam. Learn from 10 to 1 " +
+    "and then from 1 to 2 to travel to class by bus till 2 and from there to go to the exam so from 2 till 4pm " +
+    "and when that is done to go home and chill a bit till like 5pm. From there I need to work on the clinic site to deploy it and finalize signup " +
+    "and then from like 6.30pm to work on a sample repository. From there to fix the news website. " +
+    "Watch some AI videos on how AI works and start a course. Journal as well at 11.30pm."
+  );
+  assert.equal(parsed.items.length, 12);
+  assert.equal(parsed.unresolved.length, 0);
+  assert.match(parsed.clarifications[0], /later time range/);
+  assert.equal(parsed.items[2].title, "learn about the database exam");
+  assert.equal(parsed.items[3].kind, "routine");
+  assert.equal(parsed.items[4].kind, "routine");
+  assert.match(parsed.items[6].quote, /finalize signup/);
+  const plan = scheduleDayItems(parsed.items, { now: 180, workStart: 480, workEnd: 1380, busy: [] });
+  assert.deepEqual(plan.blocks.map((x) => x.start), ["09:00", "09:15", "10:00", "13:00", "14:00", "16:00", "17:00", "18:30", "19:30", "20:30", "21:00", "23:30"]);
+  assert.equal(plan.blocks.at(-1)?.end, "23:45");
+});
+
+test("redacted calendar warning, tentative times, and retry without parsing the note again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(day + "T05:00:00Z") });
+  readFails = true;
+  const r = await request({ note: "Write the class recap from 22:00 to 22:20" });
+  const body = await r.json();
+  assert.equal(body.calendarVerified, false);
+  assert.match(body.calendarIssue, /calendar/i);
+  assert.equal(body.blocks.length, 0);
+  assert.equal(body.tentative[0].start, "22:00");
+  assert.ok(!listTodos().some((x) => x.title === "Write the class recap"));
+  readFails = false;
+  const retry = await request({ draftId: body.draftId, retryCalendar: true });
+  const fresh = await retry.json();
+  assert.equal(fresh.calendarVerified, true);
+  assert.equal(fresh.blocks[0].start, "22:00");
+  assert.deepEqual(fresh.items, body.items);
+  assert.equal(fresh.tentative.length, 0);
+});
+
+test("unreliable calendar cannot be overridden by a guessed availability response", async () => {
+  const { calendarIntakeIssue } = await import("../lib/day-intake-server");
+  assert.match(calendarIntakeIssue(new Error("A connected calendar link could not be verified.")), /linked calendar feed/);
+  const issue = calendarIntakeIssue(new Error("Google sign-in expired (side-channel credential text)."));
+  assert.match(issue, /sign-in has expired/);
+  assert.doesNotMatch(issue, /credential text/);
 });

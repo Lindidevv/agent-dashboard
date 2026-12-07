@@ -1,5 +1,5 @@
 import { agenda, calendarConnected, calendarReadable, dayString, type CalEvent } from "./calendar";
-import { DAY_INTAKE_MAX, dayClauses, dayItemKey, localDayItem, MAX_DAY_ITEMS, scheduleDayItems, type DayItem } from "./day-intake";
+import { DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, scheduleDayItems, type DayItem } from "./day-intake";
 import { groqJSON } from "./groq";
 import { solJSON } from "./sol";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
@@ -10,14 +10,7 @@ import type { Todo } from "./todos";
 export { DAY_INTAKE_MAX };
 
 export async function extractDayItems(note: string, day: string) {
-  const items: DayItem[] = [];
-  const unresolved: string[] = [];
-  const candidates = dayClauses(note);
-  for (const quote of candidates) {
-    const item = localDayItem(quote);
-    if (item) items.push(item);
-    else unresolved.push(quote);
-  }
+  const { items, unresolved, clarifications } = readDayNarrative(note);
   // The local path handles explicit clocks and common action phrases without a provider. Unclear
   // chunks get one bounded pass through the existing providers, never guessed into the calendar.
   if (unresolved.length) {
@@ -31,7 +24,7 @@ export async function extractDayItems(note: string, day: string) {
       if (!x || !Number.isInteger(x.index) || read.has(x.index) || typeof x.title !== "string" || x.kind !== "task") continue;
       const quote = unresolved[x.index];
       // Never allow a model to override explicit clocks, date intent or negation.
-      if (!quote || /\d|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
+      if (!quote || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
       const title = x.title.trim().slice(0, 200);
       const source = dayItemKey(quote);
       // Retain the writer's own language, and require the proposed title to come from their words.
@@ -41,7 +34,7 @@ export async function extractDayItems(note: string, day: string) {
     }
     for (let i = unresolved.length - 1; i >= 0; i--) if (read.has(i)) unresolved.splice(i, 1);
   }
-  items.sort((a, b) => candidates.indexOf(a.quote) - candidates.indexOf(b.quote));
+
   const seen = new Set<string>();
   const kept = items.filter((i) => {
     const key = `${i.kind}:${dayItemKey(i.title)}:${i.start ?? ""}`;
@@ -49,15 +42,26 @@ export async function extractDayItems(note: string, day: string) {
     seen.add(key);
     return true;
   });
-  return { items: kept.slice(0, MAX_DAY_ITEMS), unresolved: [...unresolved, ...kept.slice(MAX_DAY_ITEMS).map((i) => i.quote)].slice(0, 12) };
+  return { items: kept.slice(0, MAX_DAY_ITEMS), unresolved: [...unresolved, ...kept.slice(MAX_DAY_ITEMS).map((i) => i.quote)], clarifications };
 }
 
-type CalendarContext = { today: string; tz: string; events: CalEvent[]; readable: boolean; connected: boolean; verified: boolean };
+type CalendarContext = { today: string; tz: string; events: CalEvent[]; readable: boolean; connected: boolean; verified: boolean; issue?: string };
+export function calendarIntakeIssue(error: unknown): string {
+  const reason = error instanceof Error ? error.message : "";
+  if (/sign-in expired|invalid_grant/i.test(reason)) return "Google Calendar sign-in has expired. Reconnect Google Calendar, then retry.";
+  if (/calendar link|iCal/i.test(reason)) return "A linked calendar feed couldn't be checked. Refresh or reconnect it in Calendar settings, then retry.";
+  if (/no selected/i.test(reason)) return "No selected Google calendars were available. Check which calendars are enabled, then retry.";
+  if (/invalid times/i.test(reason)) return "A connected calendar returned invalid event times. Calendar sync needs to be checked before booking.";
+  if (/secondary Google/i.test(reason)) return "An additional Google account's calendar couldn't be read. Check that account in Settings, then retry.";
+  if (/access denied|insufficient|forbidden|permission|\b403\b/i.test(reason)) return "Google Calendar denied access. Check the connection permissions, then retry.";
+  return "A connected calendar didn't return a complete schedule. Retry the check. No times will be reserved until it succeeds.";
+}
 export async function dayCalendar(): Promise<CalendarContext> {
   const tz = userTz(), today = dayString(tz);
   const readable = calendarReadable(), connected = calendarConnected();
   if (readable) {
-    try { return { ...await agenda(1, { strict: true }), readable, connected, verified: true }; } catch { /* tasks can still be saved */ }
+    try { return { ...await agenda(1, { strict: true }), readable, connected, verified: true }; }
+    catch (error) { return { tz, today, events: [], readable, connected, verified: false, issue: calendarIntakeIssue(error) }; }
   }
   return { tz, today, events: [], readable, connected, verified: !readable };
 }
@@ -85,7 +89,7 @@ export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: 
   });
   const blocks = cal.verified ? scheduled.blocks : [];
   const left = cal.verified ? scheduled.left : Object.fromEntries(items.map((_, i) => [i, "Calendar could not be checked; no time reserved"]));
-  return { blocks, left, related: related.map((t) => t?.id ?? null) };
+  return { blocks, left, tentative: cal.verified ? [] : scheduled.blocks, related: related.map((t) => t?.id ?? null) };
 }
 
 export function blocksForIntake(day: string, items: DayItem[], blocks: ReturnType<typeof buildDayIntake>["blocks"], tasks: Map<number, Todo>) {
