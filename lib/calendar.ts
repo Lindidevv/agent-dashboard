@@ -162,7 +162,7 @@ async function listCalendarPages<T>(q: URLSearchParams, read: (query: URLSearchP
 }
 
 // Events from every calendar Lind has switched on in Google Calendar, for `days` days from today.
-export async function agenda(days = 2, { strict = false }: { strict?: boolean } = {}): Promise<{ tz: string; today: string; events: CalEvent[] }> {
+export async function agenda(days = 2, { strict = false }: { strict?: boolean } = {}): Promise<{ tz: string; today: string; events: CalEvent[]; skipped?: string[] }> {
   const tz = await timeZone();
   const today = dayString(tz);
   const from = `${today}T00:00:00${offset(tz, new Date(`${today}T12:00:00Z`))}`;
@@ -197,13 +197,23 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
       }));
     }),
   );
-  // Extra Gmail accounts' primary calendars join the day, labelled with the address.
+  // Extra Gmail accounts' primary calendars join the day, labelled with the address. 2026-12-07: an
+  // extra account whose sign-in expired is skipped and named (skipped), not a reason to plan nothing:
+  // two expired extras stopped every Autopilot plan for three days. The main calendar stays strict.
+  const skipped: string[] = [];
   const extra = await Promise.all(
     listAccounts()
       .filter((a) => a.provider === "google" && a.scopes?.some((x) => x.includes("calendar")))
       .map(async (a) => {
+        let token: string;
+        try {
+          token = await googleToken(a);
+        } catch {
+          skipped.push(a.email);
+          return [];
+        }
         const events = await listCalendarPages<GEvent>(query(), async (q) => {
-          const res = await fetch(`${API}/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${await googleToken(a)}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          const res = await fetch(`${API}/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
           if (!res.ok) throw new Error("A secondary Google calendar is unavailable.");
           return (await res.json()) as CalendarPage<GEvent>;
         }, strict);
@@ -214,7 +224,7 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
   if (strict && events.some((e) => !(Date.parse(e.end) >= Date.parse(e.start)))) {
     throw new Error("A connected calendar returned an event with missing or invalid times.");
   }
-  return { tz, today, events };
+  return { tz, today, events, skipped };
 }
 
 // Plan blocks are ordinary events on the primary calendar, tagged so a re-plan can replace them.

@@ -26,10 +26,10 @@ export type Todo = {
   doneAt?: string;
   createdAt: string;
   updatedAt: string;
-  source: "dashboard" | "ticktick" | "assistant" | "email" | "journal" | "mentor";
+  source: "dashboard" | "ticktick" | "assistant" | "email" | "journal" | "mentor" | "memory";
   link?: string; // where it came from (the email, …)
   emailThread?: string; // account-scoped thread identity used only for email task deduplication
-  emailOrigin?: { titleKey: string; receivedAt: string; due?: string }; // last source message and last automated deadline
+  emailOrigin?: { titleKey: string; receivedAt: string; due?: string; sender?: string }; // last source message, last automated deadline, who asked
   ticktick?: { id: string; projectId: string; pending?: boolean }; // pending: completing it in TickTick failed, retry
 };
 
@@ -55,11 +55,11 @@ function clean(t: Partial<Todo> | null | undefined): Todo | null {
     doneAt: t.doneAt || undefined,
     createdAt: t.createdAt ?? new Date().toISOString(),
     updatedAt: t.updatedAt ?? new Date().toISOString(),
-    source: (["ticktick", "assistant", "email", "journal", "mentor"] as const).includes(t.source as "email") ? (t.source as Todo["source"]) : "dashboard",
+    source: (["ticktick", "assistant", "email", "journal", "mentor", "memory"] as const).includes(t.source as "email") ? (t.source as Todo["source"]) : "dashboard",
     link: typeof t.link === "string" && /^(https?:\/\/|\/[a-z])/.test(t.link) ? t.link : undefined, // a web address, or a page in this app
     emailThread: t.source === "email" && typeof t.emailThread === "string" ? t.emailThread : undefined,
     emailOrigin: t.source === "email" && typeof t.emailOrigin?.titleKey === "string" && Number.isFinite(Date.parse(t.emailOrigin.receivedAt))
-      ? { titleKey: t.emailOrigin.titleKey, receivedAt: t.emailOrigin.receivedAt, due: DUE.test(t.emailOrigin.due ?? "") ? t.emailOrigin.due : undefined }
+      ? { titleKey: t.emailOrigin.titleKey, receivedAt: t.emailOrigin.receivedAt, due: DUE.test(t.emailOrigin.due ?? "") ? t.emailOrigin.due : undefined, sender: typeof t.emailOrigin.sender === "string" ? t.emailOrigin.sender : undefined }
       : undefined,
     ticktick: t.ticktick?.id ? { id: String(t.ticktick.id), projectId: String(t.ticktick.projectId ?? ""), pending: t.ticktick.pending ? true : undefined } : undefined,
   };
@@ -206,7 +206,24 @@ function importTickTickUnlocked(tasks: { id: string; projectId: string; title: s
 
 // A dismissed/deleted email task does not reappear. Deterministic IDs also prevent duplication if
 // the task write succeeded but the import-ledger write was interrupted.
-type EmailTask = { id: string; needsAction: boolean; title?: string; due?: string; estimateMin?: number; priority?: Priority; link?: string; from?: string; thread?: string; receivedAt?: string };
+type EmailTask = { id: string; needsAction: boolean; title?: string; due?: string; estimateMin?: number; priority?: Priority; link?: string; from?: string; sender?: string; thread?: string; receivedAt?: string };
+
+// Two task titles name the same piece of work: most of their words match, or every word of the
+// shorter one (two or more) is in the longer one. "Inspect VPS journal" and "Inspect VPS journal for
+// news repricing failure" are one job; "Sign the contract" and "Review the signed contract" are not.
+const TITLE_STOP = new Set(["the", "a", "an", "and", "or", "to", "for", "of", "on", "in", "at", "with", "by", "from", "about", "dhe", "per", "për", "te", "të", "në", "ne", "me"]);
+const titleWords = (s: string) => new Set((s.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  .filter((w) => w.length > 1 && !TITLE_STOP.has(w))
+  .map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w)));
+export function similarTitle(a: string, b: string): boolean {
+  const x = titleWords(a), y = titleWords(b);
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((w) => y.has(w)).length;
+  const small = Math.min(x.size, y.size);
+  return shared / (x.size + y.size - shared) >= 0.6 || (small >= 2 && shared === small);
+}
+// Email is a light signal for tasks (2026-12-07): a few a day at most, the urgent ones first.
+export const EMAIL_TASKS_PER_DAY = 3;
 const emailHash = (value: string) => crypto.createHash("sha256").update(value).digest("hex").slice(0, 24);
 const emailTitleKey = (title: string) => title.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
 const mailActionKey = (thread: string | undefined, title: string) => thread && title ? JSON.stringify([thread, title]) : undefined;
@@ -227,14 +244,21 @@ function importEmailTasksUnlocked(actions: EmailTask[], today: string): number {
   for (const t of all) index(t);
   const at = new Date().toISOString();
   let added = 0, consumed = 0, changed = false;
-  for (const a of actions) {
+  let room = EMAIL_TASKS_PER_DAY - all.filter((t) => t.source === "email" && localDay(t.createdAt) === localDay(at)).length;
+  // The same person asking for the same thing again is the same task, whatever the thread: while it's
+  // open, and for 3 days after it was finished.
+  const recent = Date.parse(at) - 3 * 86_400_000;
+  const sameRequest = (a: EmailTask) => a.sender && a.title
+    ? all.find((t) => t.source === "email" && t.emailOrigin?.sender === a.sender && (!t.done || Date.parse(t.doneAt ?? t.updatedAt) >= recent) && similarTitle(t.title, a.title!))
+    : undefined;
+  for (const a of [...actions].sort((x, y) => (y.priority ?? 0) - (x.priority ?? 0))) {
     const key = `email:${a.id}`;
     if (!a.needsAction || !a.title || known.has(key)) continue;
     const id = `t-mail-${emailHash(a.id)}`;
     const title = emailTitleKey(a.title);
     const threadKey = mailActionKey(a.thread, title), linkKey = mailActionKey(a.link, title);
     const provenanceKey = threadKey ? `email-action:${emailHash(threadKey)}` : undefined;
-    const prior = (threadKey ? byThread.get(threadKey) : undefined) ?? (linkKey ? byLink.get(linkKey) : undefined);
+    const prior = (threadKey ? byThread.get(threadKey) : undefined) ?? (linkKey ? byLink.get(linkKey) : undefined) ?? sameRequest(a);
     if (prior) {
       const source = prior.emailOrigin;
       if (!prior.done && source && a.receivedAt && Date.parse(a.receivedAt) > Date.parse(source.receivedAt)) {
@@ -248,13 +272,14 @@ function importEmailTasksUnlocked(actions: EmailTask[], today: string): number {
         source.receivedAt = a.receivedAt;
         changed = true;
       }
-    } else if (!ids.has(id) && !removedIds.has(id) && (!provenanceKey || !known.has(provenanceKey))) {
-      const task = clean({ id, title: a.title, notes: a.from ? `From ${a.from}` : undefined, priority: a.priority ?? 1, estimateMin: a.estimateMin ?? 15, day: a.due && a.due.slice(0, 10) > today ? a.due.slice(0, 10) : today, due: a.due, subtasks: [], done: false, createdAt: at, updatedAt: at, source: "email", link: a.link, emailThread: a.thread, emailOrigin: a.receivedAt ? { titleKey: title, receivedAt: a.receivedAt, due: a.due } : undefined });
+    } else if (room > 0 && !ids.has(id) && !removedIds.has(id) && (!provenanceKey || !known.has(provenanceKey))) {
+      const task = clean({ id, title: a.title, notes: a.from ? `From ${a.from}` : undefined, priority: a.priority ?? 1, estimateMin: a.estimateMin ?? 15, day: a.due && a.due.slice(0, 10) > today ? a.due.slice(0, 10) : today, due: a.due, subtasks: [], done: false, createdAt: at, updatedAt: at, source: "email", link: a.link, emailThread: a.thread, emailOrigin: a.receivedAt ? { titleKey: title, receivedAt: a.receivedAt, due: a.due, sender: a.sender } : undefined });
       if (!task) continue;
       all.push(task);
       ids.add(id);
       index(task);
       added++;
+      room--;
     }
     known.add(key);
     if (provenanceKey) known.add(provenanceKey);

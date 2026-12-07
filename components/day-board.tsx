@@ -56,7 +56,15 @@ function rows(b: Board): Row[] {
       hue: PRIORITY_HUE[t.priority] ?? 225,
       icon: "",
       title: t.title,
-      sub: [t.overdue ? "Overdue" : "Task", t.estimateMin ? fmtMin(t.estimateMin) : "", t.subtasks.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps` : "", t.due?.includes("T") ? `due ${t.due.slice(11)}` : ""].filter(Boolean).join(" · "),
+      // When it's on the plan leads, so the list and the timeline read as one day.
+      sub: [
+        t.at ?? (t.done ? "" : b.day === b.today ? "Not planned" : ""),
+        t.overdue ? "Overdue" : "",
+        t.estimateMin ? fmtMin(t.estimateMin) : "",
+        t.subtasks.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps` : "",
+        t.due?.includes("T") ? `due ${t.due.slice(11)}` : "",
+        t.source === "memory" ? "from memory" : t.source === "email" ? "from email" : "",
+      ].filter(Boolean).join(" · "),
       ratio: t.done ? 1 : t.percent / 100,
       done: t.done,
       streak: 0,
