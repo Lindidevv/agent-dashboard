@@ -165,7 +165,7 @@ function savePlanUnlocked(day: string, blocks: PlanBlock[], meta: SaveMeta = {})
       startedAt: old?.startedAt,
       doneAt: old?.doneAt,
       checkins: old?.checkins,
-      pinned: old?.pinned,
+      pinned: old?.pinned || b.pinned,
     });
   }
   for (const old of prev?.blocks ?? []) {

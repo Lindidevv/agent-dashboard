@@ -387,3 +387,25 @@ function writeDeletedTasks(tasks: DeletedTask[]) {
 export function acknowledgeTaskDeletion(taskId: string) {
   withLock("todos", () => writeDeletedTasks(deletedTaskLinks().filter((t) => t.taskId !== taskId)));
 }
+
+// Apply one reviewed list atomically within the task store. Do not change an existing task's
+// deadline, estimate or status. The caller uses the returned IDs for every scheduled session.
+export function ensureDayTodos(day: string, items: { key: string; title: string; minutes: number; quote: string; deadline?: string }[], keyOf: (s: string) => string) {
+  return withLock("todos", () => {
+    const all = listTodos();
+    const found = new Map(all.filter((x) => !x.done && x.day === day).map((x) => [keyOf(x.title), x]));
+    const at = new Date().toISOString();
+    let added = 0;
+    const tasks = items.map((i) => {
+      const prior = found.get(i.key);
+      if (prior) return prior;
+      const todo = clean({ id: newId(), title: i.title, day, notes: i.quote, estimateMin: i.minutes, due: i.deadline ? `${day}T${i.deadline}` : undefined, createdAt: at, updatedAt: at, source: "assistant" })!;
+      all.push(todo);
+      found.set(i.key, todo);
+      added++;
+      return todo;
+    });
+    if (added) writeTodos(all);
+    return { tasks, added };
+  });
+}

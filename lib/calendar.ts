@@ -223,6 +223,7 @@ export type PlanBlock = {
   taskId?: string;
   projectId?: string;
   goalId?: string;
+  pinned?: boolean;
 };
 const PLAN_COLOR: Record<PlanBlock["kind"], string> = { task: "9", focus: "3", break: "2", routine: "8" }; // blueberry, grape, sage, graphite
 
