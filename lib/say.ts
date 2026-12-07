@@ -128,7 +128,7 @@ export function draftItems(raw: unknown[], items: SayItem[], said: string, open:
 
 // Words Whisper should spell his way: goals, open tasks, habits, and the names in his life.
 export function sayVocabulary(): string {
-  const names = ["383", "building.ai", "TikTok", "Linear", "Prishtina", "Kosovo", "Hormozi", "Goggins"];
+  const names = ["383ks", "Kuvend", "building.ai", "TikTok", "Linear", "Prishtina", "Kosovo", "Hormozi", "Goggins"];
   const mine = [...readGoals().filter((g) => !g.done).map((g) => g.title), ...listHabits().map((h) => h.title), ...listTodos().filter((t) => !t.done).slice(-15).map((t) => t.title)];
   return [...names, ...mine].join(", ").slice(0, 600);
 }

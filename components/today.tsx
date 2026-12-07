@@ -12,7 +12,7 @@ import { ReplyBar } from "./reply-bar";
 import { useDictation } from "./transcribe-audio";
 import type { DayItem, DayPlacement } from "@/lib/day-intake";
 
-type Intake = { draftId: string; day: string; items: DayItem[]; blocks: DayPlacement[]; left: Record<number, string>; related: (string | null)[]; unresolved: string[]; calendarVerified: boolean; calendarConnected: boolean };
+type Intake = { draftId: string; day: string; items: DayItem[]; blocks: DayPlacement[]; tentative: DayPlacement[]; clarifications: string[]; calendarIssue?: string; left: Record<number, string>; related: (string | null)[]; unresolved: string[]; calendarVerified: boolean; calendarConnected: boolean };
 type IntakeReceipt = { tasks: number; newTasks: number; blocks: number; calendar: "synced" | "pending" | "not-connected" | "not-needed" };
 
 
@@ -82,6 +82,23 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       } else {
         setPlan(await post<Plan>("/api/plan", { note }));
       }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      inFlight.current = false;
+      setBusy("");
+    }
+  }
+
+  async function recheckCalendar() {
+    if (!intake || inFlight.current) return;
+    inFlight.current = true;
+    setBusy("plan");
+    setMsg("");
+    try {
+      const next = await post<Intake>("/api/plan/intake", { draftId: intake.draftId, retryCalendar: true });
+      setIntake(next);
+      setReceipt(null);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -163,18 +180,21 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       {intake ? (
         <div className="mt-3 space-y-3">
           <p className="text-sm text-muted">{receipt ? "Saved plan" : "Review your tasks and time blocks"} · {intake.day}</p>
-          {!intake.calendarVerified && <p className="text-sm text-warn">Calendar availability couldn’t be verified. You can still save tasks without reserving time.</p>}
+          {!intake.calendarVerified && <p className="text-sm text-warn">{intake.calendarIssue ?? "Calendar availability couldn’t be verified."} Proposed times below are not booked.</p>}
+          {intake.clarifications?.map((message) => <p key={message} className="text-sm text-warn">{message}</p>)}
           {intake.items.map((item, i) => <div key={i} className="rounded-[12px] bg-white/[0.04] px-3 py-2">
             <p className="text-[15px]">{item.title}</p>
-            <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.deadline ? ` · due ${item.deadline}` : ""}</p>
+            <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.guessed ? " (estimate)" : ""}{item.deadline ? ` · due ${item.deadline}` : ""}</p>
             {intake.blocks.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-hud">{b.start}–{b.end}{item.start ? " · fixed time" : ""}</p>)}
+            {intake.tentative?.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-muted">{b.start}–{b.end} · suggested only</p>)}
             {intake.left[i] && <p className="text-xs text-warn">{intake.left[i]}</p>}
           </div>)}
           {!!intake.unresolved.length && <details className="text-sm text-muted" open={!intake.items.length}><summary>Not added from your note ({intake.unresolved.length})</summary><ul className="list-disc pl-5">{intake.unresolved.map((q, i) => <li key={i}>{q}</li>)}</ul></details>}
           <div className="flex flex-wrap gap-2">
-            {!receipt && <button onClick={applyIntake} disabled={!!busy || !intake.blocks.length && !intake.items.some((i) => i.kind === "task")} className="h-11 rounded-[12px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-40">{busy ? "Saving…" : "Save tasks and plan"}</button>}
+            {!intake.calendarVerified && <button onClick={recheckCalendar} disabled={!!busy} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{busy === "plan" ? "Checking…" : "Retry calendar check"}</button>}
+            {!receipt && <button onClick={applyIntake} disabled={!!busy || !intake.blocks.length && !intake.items.some((i) => i.kind === "task")} className="h-11 rounded-[12px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-40">{busy ? "Saving…" : intake.blocks.length ? "Save tasks and plan" : "Save tasks only"}</button>}
             {receipt && ["pending", "not-connected"].includes(receipt.calendar) && <button onClick={applyIntake} disabled={!!busy} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{busy ? "Syncing…" : "Retry Google Calendar sync"}</button>}
-            <button disabled={!!busy} onClick={() => { setIntake(null); setReceipt(null); if (receipt && !intake.unresolved.length) { setNote(""); setReceived(false); } }} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{receipt ? "Back to planner" : "Edit note"}</button>
+            <button disabled={!!busy} onClick={() => { setIntake(null); setReceipt(null); if (receipt && intake.calendarVerified && !intake.unresolved.length) { setNote(""); setReceived(false); } }} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{receipt ? "Back to planner" : "Edit note"}</button>
           </div>
         </div>
       ) : !plan ? (
