@@ -35,8 +35,24 @@ const context = (m: Mail) => ({ subject: m.subject.slice(0, 220), snippet: m.sni
 const followUpNotice = /\b(action required|deadline|respond by|reply by|please (review|sign|confirm|submit)|afati|veprim i kërkuar|ju lutemi)\b/iu;
 // 2026-12-05: personal mail sorted as FYI is checked too (the decision gate still needs evidence of a
 // real request); newsletters and community only with a clear follow-up signal; spam never.
-const eligible = (m: Mail, pile?: string) => ACTION_PILES.has(pile ?? "") || pile === "fyi"
-  || ((pile === "newsletters" || pile === "community") && followUpNotice.test(`${m.subject} ${m.snippet}`));
+// 2026-12-07: tasks come from a person asking. Mail Lind's own addresses send (the 383 and VPS monitor
+// alerts) and automated senders (GitHub, no-reply, login codes) made ~30 "Inspect VPS journal" tasks
+// in a day; they stay in the Inbox and never become tasks.
+const AUTOMATED = /^(no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?|automated|system|monitor(ing)?)([+.-][^@]*)?@|@(github\.com|[\w.-]+\.github\.com|vercel\.com|railway\.app|cloudflare\.com|netlify\.com)$/i;
+function ownAddresses(): Set<string> {
+  const own = new Set(listAccounts().map((a) => a.email.toLowerCase()));
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(dataDir(), "mail", "profile.json"), "utf8")) as { email?: unknown } | null;
+    if (typeof p?.email === "string") own.add(p.email.toLowerCase());
+  } catch {}
+  return own;
+}
+const fromAPerson = (m: Mail, own: Set<string>) => {
+  const from = (m.fromEmail ?? "").trim().toLowerCase();
+  return !!from && !own.has(from) && !AUTOMATED.test(from);
+};
+const eligible = (m: Mail, pile?: string, own = ownAddresses()) => fromAPerson(m, own) && (ACTION_PILES.has(pile ?? "") || pile === "fyi"
+  || ((pile === "newsletters" || pile === "community") && followUpNotice.test(`${m.subject} ${m.snippet}`)));
 const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 function hasEvidence(value: unknown, m: Mail, minimum: number) {
   if (typeof value !== "string") return false;
@@ -77,8 +93,9 @@ export async function extractMailActions(today: string): Promise<number> {
   const messages = readMail().messages;
   const ids = new Set(messages.map((m) => m.id));
   for (const id of tried.keys()) if (!ids.has(id)) tried.delete(id);
+  const own = ownAddresses();
   const todo = messages
-    .filter((m) => eligible(m, piles[m.id]?.pile) && Number.isFinite(Date.parse(m.at)) && !Object.hasOwn(dismissed, m.id) && actions[m.id]?.version !== 2)
+    .filter((m) => eligible(m, piles[m.id]?.pile, own) && Number.isFinite(Date.parse(m.at)) && !Object.hasOwn(dismissed, m.id) && actions[m.id]?.version !== 2)
     .sort((a, b) => (tried.get(a.id) ?? 0) - (tried.get(b.id) ?? 0)
       || Number(piles[b.id]?.pile === "reply") - Number(piles[a.id]?.pile === "reply")
       || b.at.localeCompare(a.at))
@@ -123,14 +140,14 @@ Return JSON {"items":[{"n": number,"needs_action": boolean,"priority": 0-3,"titl
 
 export function importImportantMailTasks(today: string): number {
   const mails = new Map(readMail().messages.map((m) => [m.id, m]));
-  const dismissed = readDone(), piles = readPiles();
+  const dismissed = readDone(), piles = readPiles(), own = ownAddresses();
   return importEmailTasks(
     Object.values(readActions()).flatMap((a) => {
       const m = mails.get(a.id);
       if (!m || a.version !== 2 || a.needsAction !== true || !a.title || (a.priority !== 2 && a.priority !== 3)
-          || Object.hasOwn(dismissed, a.id) || !eligible(m, piles[a.id]?.pile)) return [];
+          || Object.hasOwn(dismissed, a.id) || !eligible(m, piles[a.id]?.pile, own)) return [];
       const thread = JSON.stringify([m.account?.toLowerCase() ?? "", m.threadId || m.id]);
-      return [{ ...a, link: m.account ? m.link : gmailLink(m), from: m.from.replace(/\s+/g, " ").trim().slice(0, 180), thread, receivedAt: m.at }];
+      return [{ ...a, link: m.account ? m.link : gmailLink(m), from: m.from.replace(/\s+/g, " ").trim().slice(0, 180), sender: (m.fromEmail ?? "").trim().toLowerCase() || undefined, thread, receivedAt: m.at }];
     }).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)),
     today,
   );
