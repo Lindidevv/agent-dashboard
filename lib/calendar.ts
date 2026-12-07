@@ -220,7 +220,17 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
         return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, calendar: a.email }));
       }),
   );
-  const events = [...all.flat(), ...extra.flat(), ...(strict ? cachedLinks() : [])].sort(sort);
+  // 2026-12-07: one event, once. The same calendar reached twice (the main account also added as an
+  // extra, or a calendar shared into another) showed every lecture and plan block double, and a copy
+  // without the plan tag counted as a fixed appointment. The first copy wins: the main calendars come
+  // first and carry the plan tag.
+  const seen = new Set<string>();
+  const events = [...all.flat(), ...extra.flat(), ...(strict ? cachedLinks() : [])].filter((e) => {
+    const key = `${e.title.trim().toLowerCase()}|${Date.parse(e.start) || e.start}|${Date.parse(e.end) || e.end}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort(sort);
   if (strict && events.some((e) => !(Date.parse(e.end) >= Date.parse(e.start)))) {
     throw new Error("A connected calendar returned an event with missing or invalid times.");
   }

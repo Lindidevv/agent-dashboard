@@ -60,7 +60,7 @@ function rows(b: Board): Row[] {
       sub: [
         t.at ?? (t.done ? "" : b.day === b.today ? "Not planned" : ""),
         t.overdue ? "Overdue" : "",
-        t.estimateMin ? fmtMin(t.estimateMin) : "",
+        t.estimateMin ? `${fmtMin(t.estimateMin)}${t.deep ? " deep work" : ""}` : "",
         t.subtasks.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps` : "",
         t.due?.includes("T") ? `due ${t.due.slice(11)}` : "",
         t.source === "memory" ? "from memory" : t.source === "email" ? "from email" : "",

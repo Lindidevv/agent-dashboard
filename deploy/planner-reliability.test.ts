@@ -312,7 +312,8 @@ test("a 120-minute task fits an exact two-hour window before its hard deadline",
   const todo = addTodo({ title: "Apply before deadline", day: DAY, estimateMin: 120, due: `${DAY}T10:00` });
   try {
     const p = await draft();
-    assert.deepEqual(p.blocks.map((b) => [b.start, b.end]), [["08:00", "09:30"], ["09:30", "10:00"]]);
+    // 2026-12-07: two hours of work is deep work, one unbroken session (it was 90 + 30 before).
+    assert.deepEqual(p.blocks.map((b) => [b.start, b.end]), [["08:00", "10:00"]]);
     assert.doesNotMatch(p.summary, /Not fully scheduled/);
   } finally {
     removeTodo(todo.id);

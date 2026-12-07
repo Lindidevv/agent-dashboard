@@ -9,11 +9,12 @@ import { goalProgress } from "./coach";
 import { groqJSON } from "./groq";
 import { solJSON, solLabel } from "./sol";
 import { readPlan } from "./plan-store";
-import { draftSchedule, eventOnDay, freePlanningSlots, minuteOf, planRevision, protectedPlanBlocks, rankPlanningTasks, timesOf, toHHMM } from "./planner-schedule";
+import { draftSchedule, eventOnDay, focusWindow, freePlanningSlots, minuteOf, planRevision, protectedPlanBlocks, rankPlanningTasks, timesOf, toHHMM } from "./planner-schedule";
 import { openTasks, ticktickConnected } from "./ticktick";
 import { completeInTickTick } from "./todo-actions";
 import { importImportantMailTasks } from "./mail-actions";
-import { agendaTasks, importTickTick, listTodos, remainingMin, todosFor, type Todo } from "./todos";
+import { agendaTasks, effortOf, importTickTick, listTodos, remainingMin, todosFor, type Todo } from "./todos";
+import { workTimeline } from "./timeline";
 import { personalize, userTz, vaultDir } from "./tenant";
 
 // "Plan my day": fixed calendar events + open dashboard tasks + the vault's Daily Agenda priorities +
@@ -169,12 +170,14 @@ export async function planDay(note: string, opts: { useSol?: boolean; keep?: Pla
     `Free slots (only schedule inside these): ${slots.map((s) => `${toHHMM(s.start)}-${toHHMM(s.end)}`).join(", ")}`,
     `Fixed events: ${t.events.filter((e) => !e.allDay && !e.planned).map((e) => `${clock(t.tz, new Date(e.start))}-${clock(t.tz, new Date(e.end))} ${e.title}`).join("; ") || "none"}`,
     `All-day: ${t.events.filter((e) => e.allDay).map((e) => e.title).join("; ") || "none"}`,
-    `Open tasks (id | priority | deadline | minutes of work left | goal | title):\n${taskList.slice(0, 30).map((x) => `${x.id} | ${pri[x.priority]} | ${dueOf(x)} | ${remainingMin(x)} | ${x.goalId ?? "—"} | ${x.source === "mentor" ? "[MENTOR ORDER] " : ""}${x.title}${x.subtasks.length ? ` (steps left: ${x.subtasks.filter((st) => !st.done).map((st) => st.title).join("; ")})` : ""}`).join("\n") || "none"}`,
+    `Focus window (best hours for deep work): ${toHHMM(focusWindow().start)}-${toHHMM(focusWindow().end)}`,
+    `Open tasks (id | priority | deadline | minutes of work left | effort | goal | title):\n${taskList.slice(0, 30).map((x) => `${x.id} | ${pri[x.priority]} | ${dueOf(x)} | ${remainingMin(x)} | ${effortOf(x)} | ${x.goalId ?? "—"} |${x.source === "mentor" ? "[MENTOR ORDER] " : ""}${x.title}${x.subtasks.length ? ` (steps left: ${x.subtasks.filter((st) => !st.done).map((st) => st.title).join("; ")})` : ""}`).join("\n") || "none"}`,
     `Standing priorities from the vault: ${t.priorities.join(" / ") || "none"}`,
     ...(t.goals[0] ? [`MAIN GOAL — the day is built around it: ${t.goals[0].title}${t.goals[0].why ? ` (why: ${t.goals[0].why})` : ""}. Next action: ${t.goals[0].next || "choose one"}.`] : []),
     `Active goals from the vault (id | horizon | next action | why | due | this week so far):\n${t.goals.map((g) => `${g.id} | ${g.horizon} | ${g.title} → ${g.next || "choose the next action"} | ${g.why || "—"} | ${g.due ?? "no date"} | ${weekly(g.id)}`).join("\n") || "none"}`,
     ...(await learned(t.today, t.goals).catch(() => [])),
     ...(keep.length ? [`Already on the plan and staying (don't schedule over these): ${keep.map((k) => `${k.start}-${k.end} ${k.title}`).join("; ")}`] : []),
+    `His work timeline (what he did today, this week, this month, and what's due) — use it to judge what matters most now and what has been neglected:\n${workTimeline(t.today, { now })}`,
     `What Lind says about today: ${note || "(nothing — plan from the list)"}`,
   ].join("\n\n");
   type Out = { blocks: { start: string; end: string; title: string; kind: string; taskId?: string | null; goalId?: string | null }[]; summary: string };
@@ -184,7 +187,9 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
 - Where Lind says he is right now overrides everything: never book work his stage doesn't allow yet (no selling or outreach for something that isn't live). Use what he's been saying this week to name blocks after the real next step.
 - Protect today's deadlines first. Then fit [MENTOR ORDER] and high-priority tasks, sized to their remaining minutes.
 - The MAIN GOAL gets the day's first and best deep-work block, titled with the concrete step for today. Where a task serves a goal, say so by its goalId; the summary names how today moves the main goal forward.
-- Each task's "minutes of work left" is how long it takes: block exactly that (split anything over 90 min into sessions with a break between). Every open task gets its own block when it fits.
+- Each task's "minutes of work left" is how long it takes: block exactly that. Every open task gets its own block when it fits.
+- Size blocks by effort. "deep" tasks need real focus: sessions of 60–120 min (split longer work into sessions with a 15 min break between), placed in the focus window first, never in a gap under 45 min. "light" tasks get at most 45 min each and go into the short gaps and the afternoon, so the long stretches stay free for deep work.
+- Rank with the timeline: a deadline soon, a promise to someone, a goal that got no work this week, or something he keeps skipping ranks above work that is going fine.
 - Goals first: each active goal's next action gets a "focus" block long enough to make real progress (45–120 min) before generic tasks, unless Lind's note says otherwise. Goals furthest behind their weekly target get the earliest and longest block; the hardest goal block goes in the morning.
 - Treat only the tasks supplied as available. Then fit the standing priorities as deep "focus" blocks (60–120 min).
 - The point is finishing the day's list: if everything can't fit, schedule the most important and say in the summary which tasks won't fit.

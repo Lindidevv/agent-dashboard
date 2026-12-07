@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { dayString, type CalEvent, type PlanBlock } from "./calendar";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
-import { remainingMin, type Todo } from "./todos";
+import { effortOf, remainingMin, type Todo } from "./todos";
 
 export type FreeSlot = { start: number; end: number };
 const QUARTER = 15;
@@ -110,6 +110,51 @@ function usedMinutes(blocks: PlanBlock[]): Map<string, number> {
 
 const uncovered = (t: Todo, used: Map<string, number>) => ceilQuarter(Math.max(0, targetMin(t) - (used.get(t.id) ?? 0)));
 
+// Effort-sized time (2026-12-07, Lind: "bigger windows for harder tasks that need more focus, less for
+// the easier ones"): deep work gets sessions up to two hours, in the focus window (PLAN_FOCUS_HOURS,
+// default 09:00-13:00) when it has room, never squeezed into a gap under 45 minutes, with a breather
+// after. Light work gets sessions of at most 45 minutes and takes the tightest gap that fits, outside the
+// focus window when it can, so the long stretches stay free for the hard things.
+export const DEEP_SESSION = 120;
+export const LIGHT_SESSION = 45;
+const DEEP_MIN = 45;
+export function focusWindow(): FreeSlot {
+  const [a, b] = (process.env.PLAN_FOCUS_HOURS ?? "09:00-13:00").split("-").map(minuteOf);
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? { start: a, end: b } : { start: 540, end: 780 };
+}
+const sessionCap = (t: Todo) => (effortOf(t) === "deep" ? DEEP_SESSION : LIGHT_SESSION);
+const inFocus = (s: FreeSlot, w: FreeSlot) => Math.max(0, Math.min(s.end, w.end) - Math.max(s.start, w.start));
+
+function pickSlot(task: Todo, eligible: FreeSlot[], desired: number, remaining: number): FreeSlot | undefined {
+  const fits = eligible.filter((s) => s.end - s.start >= desired);
+  const w = focusWindow();
+  if (effortOf(task) === "deep") {
+    // The focus window first (starting inside it), then any slot that fits, then the longest usable one.
+    const focus = fits.filter((s) => s.start < w.end && s.end > w.start)
+      .map((s) => ({ start: Math.max(s.start, w.start), end: s.end }))
+      .find((s) => s.start < w.end && s.end - s.start >= desired);
+    const usable = eligible.filter((s) => s.end - s.start >= Math.min(DEEP_MIN, remaining));
+    return focus ?? fits[0] ?? [...usable].sort((a, b) => b.end - b.start - (a.end - a.start))[0];
+  }
+  // Light: the tightest fitting gap, preferring time outside the focus window; then whatever is first.
+  const best = [...fits].sort((a, b) => Number(inFocus(a, w) > 0) - Number(inFocus(b, w) > 0) || (a.end - a.start) - (b.end - b.start) || a.start - b.start)[0];
+  return best ?? eligible[0];
+}
+
+// Important first, and within that the deep work, so hard tasks claim the long blocks before small ones
+// nibble them away — but a small urgent task still goes before a deep task that can wait.
+export function placementOrder(tasks: Todo[], day: string): Todo[] {
+  const soon = addDaysLocal(day, 3);
+  const important = (t: Todo) => t.priority >= 2 || !!t.goalId || t.source === "mentor" || (!!t.due && t.due.slice(0, 10) <= soon);
+  const group = (t: Todo) => (important(t) ? 0 : 2) + (effortOf(t) === "deep" ? 0 : 1);
+  return tasks.map((t, i) => ({ t, i })).sort((a, b) => group(a.t) - group(b.t) || a.i - b.i).map((x) => x.t);
+}
+function addDaysLocal(day: string, n: number): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 function placeTasks(day: string, free: FreeSlot[], tasks: Todo[], occupied: PlanBlock[], max: number): PlanBlock[] {
   let slots = subtractSlots(free, occupied.map(timesOf));
   const used = usedMinutes(occupied);
@@ -117,20 +162,24 @@ function placeTasks(day: string, free: FreeSlot[], tasks: Todo[], occupied: Plan
   for (const task of tasks) {
     let remaining = uncovered(task, used);
     const limit = taskDeadline(task, day);
+    const cap = sessionCap(task);
+    const deep = effortOf(task) === "deep";
     let earliest = 0;
     while (remaining >= QUARTER && result.length < max) {
-      const desired = Math.min(90, remaining);
+      const desired = Math.min(cap, remaining);
       const eligible = slots.map((slot) => ({
         start: Math.max(slot.start, earliest), end: Math.min(slot.end, limit),
       })).filter((slot) => slot.end - slot.start >= QUARTER);
-      const slot = (remaining <= 90 ? eligible.find((s) => s.end - s.start >= desired) : undefined) ?? eligible[0];
+      const slot = pickSlot(task, eligible, desired, remaining);
       if (!slot) break;
-      const span = Math.min(desired, slot.end - slot.start);
+      const span = floorQuarter(Math.min(desired, slot.end - slot.start));
+      if (span < QUARTER) break;
       const start = toHHMM(slot.start), end = toHHMM(slot.start + span);
       const title = task.title;
       result.push({ blockId: blockId(day, start, title), kind: "task", taskId: task.id, goalId: task.goalId, title, start, end });
       const ends = slot.start + span;
-      slots = subtractSlots(slots, [{ start: slot.start, end: ends }]);
+      // After a long deep session the next quarter stays free: a breather, not another task.
+      slots = subtractSlots(slots, [{ start: slot.start, end: deep && span >= 60 ? ends + QUARTER : ends }]);
       remaining -= span;
       const afterBreak = ends + QUARTER;
       const capacity = slots.reduce((n, open) => n + Math.max(0, Math.min(open.end, limit) - Math.max(open.start, afterBreak)), 0);
@@ -158,7 +207,7 @@ function validateSuggestions(day: string, raw: unknown, free: FreeSlot[], tasks:
     const kind = b.kind as PlanBlock["kind"];
     const task = typeof b.taskId === "string" ? byId.get(b.taskId) : undefined;
     if ((b.taskId != null && !task) || (kind === "task" && !task) || (task && kind !== "task" && kind !== "focus")) continue;
-    if (task && (e > taskDeadline(task, day) || e - s > Math.min(90, uncovered(task, used)))) continue;
+    if (task && (e > taskDeadline(task, day) || e - s > Math.min(sessionCap(task), uncovered(task, used)))) continue;
     const title = task?.title ?? (typeof b.title === "string" ? b.title.trim().slice(0, 100) : "");
     if (!title) continue;
     const start = toHHMM(s), end = toHHMM(e);
@@ -198,11 +247,11 @@ function placeGoals(day: string, free: FreeSlot[], goals: PlanGoal[], occupied: 
 }
 
 export function draftSchedule(day: string, slots: FreeSlot[], tasks: Todo[], keep: PlanBlock[], goalIds: Set<string>, raw: unknown, goals: PlanGoal[] = []) {
-  const must = tasks.filter((t) => t.due?.startsWith(day) || t.priority === 3 || t.source === "mentor");
+  const must = placementOrder(tasks.filter((t) => t.due?.startsWith(day) || t.priority === 3 || t.source === "mentor"), day);
   const reserved = placeTasks(day, slots, must, keep, MAX_PLAN_BLOCKS);
   const ai = validateSuggestions(day, raw, slots, tasks, goalIds, [...keep, ...reserved], MAX_PLAN_BLOCKS - reserved.length);
   const goalTime = placeGoals(day, slots, goals.filter((g) => goalIds.has(g.id)), [...keep, ...reserved, ...ai], MAX_PLAN_BLOCKS - reserved.length - ai.length);
-  const filled = placeTasks(day, slots, tasks, [...keep, ...reserved, ...ai, ...goalTime], MAX_PLAN_BLOCKS - reserved.length - ai.length - goalTime.length);
+  const filled = placeTasks(day, slots, placementOrder(tasks, day), [...keep, ...reserved, ...ai, ...goalTime], MAX_PLAN_BLOCKS - reserved.length - ai.length - goalTime.length);
   const blocks = [...keep, ...reserved, ...ai, ...goalTime, ...filled].sort((a, b) => a.start.localeCompare(b.start));
   const used = usedMinutes(blocks);
   return { blocks, fresh: blocks.length - keep.length, ai: ai.length, left: tasks.filter((t) => uncovered(t, used) > 0) };

@@ -11,6 +11,7 @@ import { dataDir, userTz } from "./tenant";
 // completes it in TickTick.
 
 export type Priority = 0 | 1 | 2 | 3; // none, low, medium, high
+export type Effort = "deep" | "light";
 export type Subtask = { id: string; title: string; done: boolean };
 export type Todo = {
   id: string;
@@ -19,6 +20,7 @@ export type Todo = {
   goalId?: string;
   priority: Priority;
   estimateMin: number;
+  effort?: Effort; // 2026-12-07: deep = needs a long focused block; light = fits a gap. Unset → effortOf()
   day: string; // the day it's on (carried forward while open)
   due?: string; // deadline: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" local time
   subtasks: Subtask[];
@@ -48,6 +50,7 @@ function clean(t: Partial<Todo> | null | undefined): Todo | null {
     goalId: t.goalId || undefined,
     priority: ([0, 1, 2, 3].includes(pr) ? pr : 0) as Priority,
     estimateMin: Math.max(5, Math.min(480, Number(t.estimateMin) || 30)),
+    effort: t.effort === "deep" || t.effort === "light" ? t.effort : undefined,
     day: t.day!,
     due: DUE.test(t.due ?? "") ? t.due : undefined,
     subtasks: Array.isArray(t.subtasks) ? t.subtasks.filter((s) => s?.id && s?.title).map((s) => ({ id: String(s.id), title: String(s.title).slice(0, 160), done: !!s.done })).slice(0, 20) : [],
@@ -83,7 +86,7 @@ function writeTodos(all: Todo[]) {
   fs.renameSync(`${file()}.${process.pid}.tmp`, file());
 }
 
-export type TodoInput = Partial<Pick<Todo, "title" | "notes" | "goalId" | "priority" | "estimateMin" | "day" | "due" | "source" | "link">> & { subtasks?: string[] };
+export type TodoInput = Partial<Pick<Todo, "title" | "notes" | "goalId" | "priority" | "estimateMin" | "effort" | "day" | "due" | "source" | "link">> & { subtasks?: string[] };
 
 function addTodoUnlocked(input: TodoInput & { title: string; day: string }): Todo {
   const at = new Date().toISOString();
@@ -100,7 +103,7 @@ function addTodoUnlocked(input: TodoInput & { title: string; day: string }): Tod
   return t;
 }
 
-export type TodoPatch = Partial<Pick<Todo, "title" | "notes" | "goalId" | "priority" | "estimateMin" | "day" | "due" | "done">> & {
+export type TodoPatch = Partial<Pick<Todo, "title" | "notes" | "goalId" | "priority" | "estimateMin" | "effort" | "day" | "due" | "done">> & {
   addSubtask?: string;
   toggleSubtask?: string;
   removeSubtask?: string;
@@ -111,7 +114,7 @@ function updateTodoUnlocked(id: string, p: TodoPatch): Todo | null {
   const i = all.findIndex((t) => t.id === id);
   if (i < 0) return null;
   const t = { ...all[i] };
-  for (const k of ["title", "notes", "goalId", "priority", "estimateMin", "day", "due"] as const) if (k in p) (t as Record<string, unknown>)[k] = p[k] === "" ? undefined : p[k];
+  for (const k of ["title", "notes", "goalId", "priority", "estimateMin", "effort", "day", "due"] as const) if (k in p) (t as Record<string, unknown>)[k] = p[k] === "" ? undefined : p[k];
   if (p.addSubtask?.trim()) t.subtasks = [...t.subtasks, { id: newId(), title: p.addSubtask.trim(), done: false }];
   if (p.toggleSubtask) t.subtasks = t.subtasks.map((s) => (s.id === p.toggleSubtask ? { ...s, done: !s.done } : s));
   if (p.removeSubtask) t.subtasks = t.subtasks.filter((s) => s.id !== p.removeSubtask);
@@ -319,7 +322,12 @@ export function agendaTasks<T extends { day: string; due?: string }>(day: string
 
 // Share of a task done: subtasks count when there are any.
 export const todoPercent = (t: Todo) => (t.done ? 100 : t.subtasks.length ? Math.round((100 * t.subtasks.filter((s) => s.done).length) / t.subtasks.length) : 0);
-export const remainingMin = (t: Todo) => (t.done ? 0 : Math.round((t.estimateMin * (100 - todoPercent(t))) / 100));
+// How much focus a task needs (2026-12-07): what was said or judged when it was made, else its size —
+// an hour or more, or three or more steps, is deep work; the rest fits a gap.
+export const effortOf = (t: Pick<Todo, "effort" | "estimateMin" | "subtasks">): Effort =>
+  t.effort ?? (t.estimateMin >= 60 || (t.subtasks?.length ?? 0) >= 3 ? "deep" : "light");
+
+export const remainingMin =(t: Todo) => (t.done ? 0 : Math.round((t.estimateMin * (100 - todoPercent(t))) / 100));
 
 export function addTodo(input: TodoInput & { title: string; day: string }): Todo {
   return withLock("todos", () => addTodoUnlocked(input));
