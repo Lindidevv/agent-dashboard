@@ -33,6 +33,7 @@ export type Today = {
   goals: Goal[];
   errors: string[];
   calendarUnverified?: boolean;
+  skippedCalendars?: string[]; // extra accounts whose sign-in expired: planned around without them
 };
 
 const clock = (tz: string, d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
@@ -60,6 +61,7 @@ export async function today({ verifyCalendar = false }: { verifyCalendar?: boole
   let calendarUnverified = false;
   let events: CalEvent[] = [];
   let tomorrow: CalEvent[] = [];
+  let skippedCalendars: string[] = [];
   // Google and TickTick are asked at the same time (they used to wait on each other).
   const [cal, tick] = await Promise.allSettled([
     calendarReadable() ? agenda(2, { strict: verifyCalendar }) : Promise.resolve(null),
@@ -71,6 +73,8 @@ export async function today({ verifyCalendar = false }: { verifyCalendar?: boole
     day = a.today;
     events = a.events.filter((e) => eventOnDay(e, day, tz));
     tomorrow = a.events.filter((e) => eventOnDay(e, addDays(day, 1), tz));
+    skippedCalendars = a.skipped ?? [];
+    if (skippedCalendars.length) errors.push(`Calendar of ${skippedCalendars.join(", ")} not read: its Google sign-in expired (run google-auth --add again).`);
   } else if (cal.status === "rejected") {
     calendarUnverified = true;
     errors.push(cal.reason instanceof Error ? cal.reason.message : String(cal.reason));
@@ -94,7 +98,7 @@ export async function today({ verifyCalendar = false }: { verifyCalendar?: boole
   } catch (err) {
     errors.push(`Email tasks: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return { tz, today: day, events, tomorrow, todos: todosFor(day), priorities: vaultPriorities(), goals: activeGoals(), errors, calendarUnverified };
+  return { tz, today: day, events, tomorrow, todos: todosFor(day), priorities: vaultPriorities(), goals: activeGoals(), errors, calendarUnverified, skippedCalendars };
 }
 
 // Gaps between now (or the start of the day) and the end of the day, around timed events.
@@ -218,7 +222,8 @@ Return JSON: {"summary": string, "blocks": [{"start": "HH:MM", "end": "HH:MM", "
     : "";
   const preserved = new Set(keep.map((b) => b.blockId));
   const blocks = opts.keep ? result.blocks : result.blocks.filter((b) => !preserved.has(b.blockId));
-  return { ...meta, blocks, summary: base + fallback + left, model: result.ai ? model : "local fallback", left: result.left.length, ...(result.fresh ? {} : { reason: result.left.length ? "no-free-time" : "nothing-new" as PlanReason }) };
+  const unseen = t.skippedCalendars?.length ? ` Not checked against ${t.skippedCalendars.join(", ")} (sign-in expired).` : "";
+  return { ...meta, blocks, summary: base + fallback + left + unseen, model: result.ai ? model : "local fallback", left: result.left.length, ...(result.fresh ? {} : { reason: result.left.length ? "no-free-time" : "nothing-new" as PlanReason }) };
 }
 
 // The plan as a note in the vault (100 - Me/plans/YYYY-MM-DD.md), so it syncs to Obsidian and
