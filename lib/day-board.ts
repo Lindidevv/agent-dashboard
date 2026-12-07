@@ -1,23 +1,35 @@
 import { addDays } from "./calendar";
 import { coachNow, goalProgress } from "./coach";
 import { habitsFor, type HabitDay } from "./habits";
+import { activeBlocks, readPlan } from "./plan-store";
 import { agendaTasks, listTodos, todoPercent, todosFor, type Todo } from "./todos";
 
 // The day board (v5.3): one list for a day — habits, tasks, and (today) the goals' week — each row
 // filling up as it's done, plus the week strip's rings. Shared by Today's server render and
 // /api/habits, so a tap's refresh shows exactly what the page would.
 
-export type BoardTask = Pick<Todo, "id" | "title" | "notes" | "day" | "priority" | "estimateMin" | "done" | "due" | "subtasks" | "goalId"> & { percent: number; overdue: boolean };
+// at: when it's on the day's plan ("09:00–10:30"), so the list and the plan say the same thing (2026-12-07).
+export type BoardTask = Pick<Todo, "id" | "title" | "notes" | "day" | "priority" | "estimateMin" | "done" | "due" | "subtasks" | "goalId" | "source" | "link"> & { percent: number; overdue: boolean; at?: string };
 export type BoardGoal = { id: string; title: string; next: string; weekMin: number; targetMin: number; todayMin: number; streak: number };
 export type Board = { day: string; today: string; habits: HabitDay[]; tasks: BoardTask[]; goals: BoardGoal[]; week: { day: string; ratio: number; items: number }[] };
 
-const task = (t: Todo, overdue = false): BoardTask => ({ id: t.id, title: t.title, notes: t.notes, day: t.day, priority: t.priority, estimateMin: t.estimateMin, done: t.done, due: t.due, subtasks: t.subtasks, goalId: t.goalId, percent: todoPercent(t), overdue });
+const task = (t: Todo, overdue = false, at?: string): BoardTask => ({ id: t.id, title: t.title, notes: t.notes, day: t.day, priority: t.priority, estimateMin: t.estimateMin, done: t.done, due: t.due, subtasks: t.subtasks, goalId: t.goalId, source: t.source, link: t.link, percent: todoPercent(t), overdue, at });
+
+// Each task's next (or first) block on that day's plan.
+function blockTimes(day: string): Map<string, string> {
+  const at = new Map<string, string>();
+  for (const b of [...activeBlocks(readPlan(day))].sort((x, y) => x.start.localeCompare(y.start))) {
+    if (b.taskId && !at.has(b.taskId) && b.status !== "moved" && b.status !== "dropped") at.set(b.taskId, `${b.start}–${b.end}`);
+  }
+  return at;
+}
 
 function tasksOn(day: string, today: string, all: Todo[]): BoardTask[] {
   const t = todosFor(day, all);
-  if (day === today) return [...agendaTasks(day, t).map((x) => task(x, t.overdue.includes(x))), ...t.done.map((x) => task(x))];
+  const at = blockTimes(day);
+  if (day === today) return [...agendaTasks(day, t).map((x) => task(x, t.overdue.includes(x), at.get(x.id))), ...t.done.map((x) => task(x, false, at.get(x.id)))];
   // Another day: what was done that day, and what was (or is) planned for it and still open.
-  return [...all.filter((x) => !x.done && x.day === day).map((x) => task(x)), ...t.done.map((x) => task(x))];
+  return [...all.filter((x) => !x.done && x.day === day).map((x) => task(x, false, at.get(x.id))), ...t.done.map((x) => task(x))];
 }
 
 // A day's completion for the week strip: every habit (its share of the target) and task counts once.

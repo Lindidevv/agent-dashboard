@@ -63,6 +63,9 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       setReceipt(null);
       setReceived(true);
       setMsg("");
+      // Today folds Plan my day away (2026-12-07): open it before scrolling to it.
+      const fold = card.current?.closest("details");
+      if (fold) fold.open = true;
       card.current?.scrollIntoView({ block: "center", behavior: "smooth" });
     }
     window.addEventListener("today-plan-transcript", receive);

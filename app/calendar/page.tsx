@@ -5,13 +5,14 @@ import { DayBoard } from "@/components/day-board";
 import { TaskSync } from "@/components/task-sync";
 import { SayIt } from "@/components/say-it";
 import { AutopilotStrip } from "@/components/autopilot-strip";
-import { Empty, Panel, SectionTitle, StatusPill } from "@/components/kit";
+import { Panel, StatusPill } from "@/components/kit";
 import { SectionHero } from "@/components/motion";
 import { NowCard, type NowItem } from "@/components/now-card";
 import { OwedGate } from "@/components/owed-gate";
 import { PushTomorrow } from "@/components/push-tomorrow";
 import { PlanDay, TickTickConnect } from "@/components/today";
-import { TodayPlan } from "@/components/today-plan";
+import { DayTimeline } from "@/components/day-timeline";
+import { OpenHash } from "@/components/open-hash";
 import { TodoBoard } from "@/components/todo-board";
 import { briefPending, readBrief, readChat, type BriefSlot } from "@/lib/assistant";
 import { autopilotEnabled, readAutopilot } from "@/lib/autopilot";
@@ -76,6 +77,9 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
     else overflow.push(`${b.start}–${b.end} ${b.title}`);
   }
   const dayEnd = process.env.PLAN_DAY_END ?? "23:00";
+  // Open tasks for today that no live block carries yet — the timeline's "not on the plan" list.
+  const onPlan = new Set(blocks.filter((b) => b.taskId && (b.status === "planned" || b.status === "running" || b.status === "done")).map((b) => b.taskId));
+  const unplanned = tasks.filter((x) => !onPlan.has(x.id)).length;
 
   const dayStart = process.env.PLAN_DAY_START ?? "07:00";
   const nowItems: NowItem[] = [
@@ -105,87 +109,70 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
 
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
+      {/* 2026-12-07, distilled: say it → your day (calendar + plan, one timeline) → the list (habits,
+          tasks with their times, goals). Everything else folds away below. */}
+      <OpenHash />
       <SayIt />
       <TaskSync />
 
-      <DayBoard initial={board()} />
-      <div className="mt-3">
-        <PushTomorrow tasks={tasks.map((x) => ({ id: x.id, title: x.title, overdue: t.todos.overdue.includes(x) }))} tomorrow={addDays(t.today, 1)} />
-      </div>
-
-      <div id="plan" className="mt-6 scroll-mt-20">
-        <PlanDay canWrite={google} planned={planned} initialNote={replan} />
-      </div>
-
-      <TodayPlan
-        day={t.today}
-        blocks={blocks}
-        stats={stats}
-        leftMin={leftMin}
-        freeMin={freeMin}
-        overflow={overflow}
-        goals={t.goals.map((g) => ({ id: g.id, title: g.title }))}
-        dayEnd={dayEnd}
-        completedTaskIds={listTodos().filter((t) => t.done).map((t) => t.id)}
-      />
-
-      <section className="mt-8">
-        <SectionTitle>Schedule</SectionTitle>
-        {google ? (
-          <Panel className="overflow-hidden">
-            {schedule.length === 0 ? (
-              <Empty>{blocks.length ? "No fixed events — your plan is above." : "A clear day. Plan it above, or add something below."}</Empty>
-            ) : (
-              <Day events={schedule} time={time} now={now} />
-            )}
-          </Panel>
-        ) : (
-          <Panel className="p-5 text-sm leading-relaxed text-muted">
-            <p className="text-text">Connect Google Calendar — once, on your PC:</p>
-            <pre className="mt-3 overflow-x-auto rounded-[12px] bg-black/40 px-4 py-3 font-mono text-[13px] text-text">node Desktop/claude/agent-dashboard/handoff/google-auth.mjs</pre>
-          </Panel>
-        )}
-      </section>
-
-
-
+      {google ? (
+        <DayTimeline
+          day={t.today}
+          tz={t.tz}
+          now={nowClock}
+          blocks={blocks}
+          events={schedule.map((e) => ({ id: `${e.id}-${e.calendar}`, title: e.title, start: e.start, end: e.end, allDay: e.allDay, link: e.link, location: e.location, calendar: e.calendar, color: e.color }))}
+          tasks={Object.fromEntries(listTodos().map((x) => [x.id, { title: x.title, done: x.done }]))}
+          unplanned={unplanned}
+          leftMin={leftMin}
+          freeMin={freeMin}
+          dayEnd={dayEnd}
+          overflow={overflow}
+        />
+      ) : (
+        <Panel className="mt-8 p-5 text-sm leading-relaxed text-muted">
+          <p className="text-text">Connect Google Calendar — once, on your PC:</p>
+          <pre className="mt-3 overflow-x-auto rounded-[12px] bg-black/40 px-4 py-3 font-mono text-[13px] text-text">node Desktop/claude/agent-dashboard/handoff/google-auth.mjs</pre>
+        </Panel>
+      )}
 
       <AutopilotStrip initial={readAutopilot(t.today)} enabled={autopilotEnabled()} highlight={autopilot} />
 
-      <AssistantPanel
-        slotNow={slotNow}
-        initial={{ day: t.today, chat: readChat(t.today), briefs: { morning: readBrief(t.today, "morning"), midday: readBrief(t.today, "midday"), evening: readBrief(t.today, "evening") }, pending: briefPending() }}
-      />
+      <DayBoard initial={board()} />
 
-
-      {missed.length > 0 && (
-        <details id="owed" className="mt-8 scroll-mt-20">
-          <summary className="cursor-pointer rounded-lg px-1 py-2 text-sm text-muted hover:text-text">
-            Review missed blocks ({missed.length})
-          </summary>
-          <p className="my-2 px-1 text-sm text-muted">These blocks stay in history unless you reschedule them.</p>
-          <OwedGate owed={missed} today={t.today} />
-        </details>
-      )}
-
-      {/* Every task, with edit, schedule and later days — folded away; the board above is the daily view. */}
-      <details className="group mt-8">
-        <summary className="cursor-pointer list-none px-1 text-[13px] text-muted hover:text-text">
-          All tasks — edit, schedule, later days <span className="inline-block transition-transform group-open:rotate-90">›</span>
-        </summary>
-        <TodoBoard lists={t.todos} goals={t.goals.map((g) => ({ id: g.id, title: g.title }))} day={t.today} tomorrow={addDays(t.today, 1)} />
-      </details>
-
-
-
-      {t.tomorrow.length > 0 && (
-        <section className="mt-8">
-          <SectionTitle>Tomorrow</SectionTitle>
-          <Panel className="overflow-hidden">
-            <Day events={t.tomorrow} time={time} />
-          </Panel>
-        </section>
-      )}
+      <div className="mt-10 flex flex-col gap-1 border-t border-line pt-4">
+        <Fold id="plan" label="Re-plan with a note" open={!!replan}>
+          <PlanDay canWrite={google} planned={planned} initialNote={replan} />
+        </Fold>
+        <Fold label="Push tasks to tomorrow">
+          <PushTomorrow tasks={tasks.map((x) => ({ id: x.id, title: x.title, overdue: t.todos.overdue.includes(x) }))} tomorrow={addDays(t.today, 1)} />
+        </Fold>
+        <Fold label="Day assistant and briefings">
+          <AssistantPanel
+            slotNow={slotNow}
+            initial={{ day: t.today, chat: readChat(t.today), briefs: { morning: readBrief(t.today, "morning"), midday: readBrief(t.today, "midday"), evening: readBrief(t.today, "evening") }, pending: briefPending() }}
+          />
+        </Fold>
+        {missed.length > 0 && (
+          <Fold id="owed" label={`Review missed blocks (${missed.length})`}>
+            <p className="my-2 px-1 text-sm text-muted">These blocks stay in history unless you reschedule them.</p>
+            <OwedGate owed={missed} today={t.today} />
+          </Fold>
+        )}
+        <Fold label="All tasks: edit, schedule, later days">
+          <TodoBoard lists={t.todos} goals={t.goals.map((g) => ({ id: g.id, title: g.title }))} day={t.today} tomorrow={addDays(t.today, 1)} />
+        </Fold>
+        {t.tomorrow.length > 0 && (
+          <Fold label={`Tomorrow on the calendar (${t.tomorrow.length})`}>
+            <Panel className="overflow-hidden">
+              <Day events={t.tomorrow} time={time} />
+            </Panel>
+          </Fold>
+        )}
+        <p className="tnum px-1 pt-2 text-xs text-faint">
+          This week: {stats.weekDays} day{stats.weekDays === 1 ? "" : "s"} planned · {stats.percent}% of blocks ticked{stats.streak > 0 ? ` · ${stats.streak}-day streak` : ""}
+        </p>
+      </div>
 
       {!ticktick && (
         <details className="mt-8 text-sm text-muted">
@@ -197,6 +184,19 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
       )}
 
     </div>
+  );
+}
+
+// A folded secondary section on Today: one quiet line until opened.
+function Fold({ id, label, open, children }: { id?: string; label: string; open?: boolean; children: React.ReactNode }) {
+  return (
+    <details id={id} open={open} className="group scroll-mt-20">
+      <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg px-1 py-2 text-[13px] text-muted hover:text-text">
+        {label}
+        <span className="inline-block text-faint transition-transform duration-150 group-open:rotate-90" aria-hidden>›</span>
+      </summary>
+      <div className="pb-4 pt-1">{children}</div>
+    </details>
   );
 }
 
