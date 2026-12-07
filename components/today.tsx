@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarPlus, Check, CircleCheck, Flag, ListTodo, LoaderCircle, Sparkles, X } from "lucide-react";
+import { CalendarPlus, Check, CircleCheck, Flag, ListTodo, LoaderCircle, Mic, RotateCcw, Sparkles, Square, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { EventDraft, PlanBlock } from "@/lib/calendar";
@@ -9,6 +9,12 @@ import type { Task, TaskDraft } from "@/lib/ticktick";
 import { cn } from "@/lib/utils";
 import { Panel } from "./kit";
 import { ReplyBar } from "./reply-bar";
+import { useDictation } from "./transcribe-audio";
+import type { DayItem, DayPlacement } from "@/lib/day-intake";
+
+type Intake = { draftId: string; day: string; items: DayItem[]; blocks: DayPlacement[]; left: Record<number, string>; related: (string | null)[]; unresolved: string[]; calendarVerified: boolean; calendarConnected: boolean };
+type IntakeReceipt = { tasks: number; newTasks: number; blocks: number; calendar: "synced" | "pending" | "not-connected" | "not-needed" };
+
 
 // Client pieces of the Today page: plan-my-day, the TickTick list, capture, and the TickTick connect form.
 
@@ -36,15 +42,71 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
   const [plan, setPlan] = useState<Plan | null>(null);
   const [busy, setBusy] = useState<"" | "plan" | "apply">("");
   const [msg, setMsg] = useState("");
+  const [intake, setIntake] = useState<Intake | null>(null);
+  const [receipt, setReceipt] = useState<IntakeReceipt | null>(null);
+  const [received, setReceived] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
+  const voice = useDictation((spoken) => {
+    setNote((prev) => [prev.trim(), spoken].filter(Boolean).join("\n"));
+    setReceived(true);
+  }, { disabled: !!busy || !!intake || !!plan });
+
+  useEffect(() => {
+    function receive(e: Event) {
+      const spoken = (e as CustomEvent<string>).detail;
+      if (!spoken?.trim() || inFlight.current || voice.isBusy()) return;
+      e.preventDefault();
+      setNote((prev) => [prev.trim(), spoken.trim()].filter(Boolean).join("\n"));
+      setPlan(null);
+      setIntake(null);
+      setReceipt(null);
+      setReceived(true);
+      setMsg("");
+      card.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    window.addEventListener("today-plan-transcript", receive);
+    return () => window.removeEventListener("today-plan-transcript", receive);
+  }, [voice]);
 
   async function make() {
+    if (inFlight.current || voice.isBusy()) return;
+    inFlight.current = true;
     setBusy("plan");
     setMsg("");
     try {
-      setPlan(await post<Plan>("/api/plan", { note }));
+      setReceipt(null);
+      if (note.trim()) {
+        setIntake(await post<Intake>("/api/plan/intake", { note }));
+        setPlan(null);
+      } else {
+        setPlan(await post<Plan>("/api/plan", { note }));
+      }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
+      inFlight.current = false;
+      setBusy("");
+    }
+  }
+
+  async function applyIntake() {
+    if (!intake || inFlight.current) return;
+    inFlight.current = true;
+    setBusy("apply");
+    setMsg("");
+    try {
+      const r = await post<IntakeReceipt>("/api/plan/intake", { draftId: intake.draftId });
+      setReceipt(r);
+      const local = `${r.tasks} task${r.tasks === 1 ? "" : "s"} on Today (${r.newTasks} new), ${r.blocks} time block${r.blocks === 1 ? "" : "s"} saved.`;
+      setMsg(local + (r.calendar === "synced" ? " Google Calendar synced."
+        : r.calendar === "pending" ? " Google Calendar didn't sync yet. Your work is saved here."
+        : r.calendar === "not-connected" ? " Connect Google Calendar to mirror these blocks." : ""));
+      router.refresh();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      inFlight.current = false;
       setBusy("");
     }
   }
@@ -94,27 +156,54 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
   }
 
   return (
-    <Panel className="brackets relative p-5">
+    <div ref={card}><Panel className="brackets relative p-5">
       <p className="hud-label flex items-center gap-2">
         <Sparkles className="h-3.5 w-3.5 text-hud" strokeWidth={1.75} aria-hidden /> {planned ? "Re-plan the rest of today" : "Plan my day"}
       </p>
-      {!plan ? (
+      {intake ? (
+        <div className="mt-3 space-y-3">
+          <p className="text-sm text-muted">{receipt ? "Saved plan" : "Review your tasks and time blocks"} · {intake.day}</p>
+          {!intake.calendarVerified && <p className="text-sm text-warn">Calendar availability couldn’t be verified. You can still save tasks without reserving time.</p>}
+          {intake.items.map((item, i) => <div key={i} className="rounded-[12px] bg-white/[0.04] px-3 py-2">
+            <p className="text-[15px]">{item.title}</p>
+            <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.deadline ? ` · due ${item.deadline}` : ""}</p>
+            {intake.blocks.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-hud">{b.start}–{b.end}{item.start ? " · fixed time" : ""}</p>)}
+            {intake.left[i] && <p className="text-xs text-warn">{intake.left[i]}</p>}
+          </div>)}
+          {!!intake.unresolved.length && <details className="text-sm text-muted" open={!intake.items.length}><summary>Not added from your note ({intake.unresolved.length})</summary><ul className="list-disc pl-5">{intake.unresolved.map((q, i) => <li key={i}>{q}</li>)}</ul></details>}
+          <div className="flex flex-wrap gap-2">
+            {!receipt && <button onClick={applyIntake} disabled={!!busy || !intake.blocks.length && !intake.items.some((i) => i.kind === "task")} className="h-11 rounded-[12px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-40">{busy ? "Saving…" : "Save tasks and plan"}</button>}
+            {receipt && ["pending", "not-connected"].includes(receipt.calendar) && <button onClick={applyIntake} disabled={!!busy} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{busy ? "Syncing…" : "Retry Google Calendar sync"}</button>}
+            <button disabled={!!busy} onClick={() => { setIntake(null); setReceipt(null); if (receipt && !intake.unresolved.length) { setNote(""); setReceived(false); } }} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{receipt ? "Back to planner" : "Edit note"}</button>
+          </div>
+        </div>
+      ) : !plan ? (
         <>
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            rows={2}
-            placeholder="Anything about today? “Gym at 6, finish the Bota PR, light evening.”"
+            rows={3}
+            disabled={!!busy || voice.busy}
+            aria-label="Your day plan"
+            placeholder="For example: 08:00 breakfast; 09:30–11:00 study databases; send the proposal by 16:00."
             className={`${field} mt-3 w-full resize-none [field-sizing:content]`}
           />
           <button
             onClick={make}
-            disabled={!!busy}
+            disabled={!!busy || voice.busy}
             className="mt-3 flex items-center gap-2 h-10 rounded-[12px] bg-text px-5 text-sm font-medium text-bg disabled:opacity-40"
           >
             {busy === "plan" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {busy === "plan" ? "Planning…" : planned ? "Re-plan from now" : "Plan my day"}
           </button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={voice.toggle} disabled={!!busy || voice.mic.starting || voice.transcribing} className="flex h-11 items-center gap-2 rounded-[12px] border border-line-hi px-4 text-sm disabled:opacity-50">
+              {voice.mic.recording ? <Square size={16} /> : <Mic size={16} />} {voice.mic.recording ? "Stop recording" : "Dictate my day"}
+            </button>
+            {voice.hasRetry && <button type="button" disabled={voice.busy || !!busy} onClick={voice.retry} className="flex h-11 items-center gap-2 rounded-[12px] border border-line-hi px-4 text-sm"><RotateCcw size={16} /> Retry transcription</button>}
+          </div>
+          {(voice.status || received) && <p className="mt-2 text-xs text-muted" role="status">{voice.status || "Transcript added. Edit it before planning."}</p>}
+          {voice.error && <p className="mt-2 text-sm text-bad" role="alert">{voice.error}</p>}
         </>
       ) : (
         <div className="rise mt-3">
@@ -170,7 +259,7 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
           {msg}
         </p>
       )}
-    </Panel>
+    </Panel></div>
   );
 }
 

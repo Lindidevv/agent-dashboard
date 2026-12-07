@@ -225,6 +225,13 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
           <textarea id={transcriptId} value={transcript} onChange={(e) => setTranscript(e.target.value)} rows={4} className="w-full rounded-[12px] border border-line bg-black/30 px-3 py-2.5 text-[14.5px] leading-relaxed" />
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => { const spoken = transcript.trim(); if (!spoken) return; setTranscript(null); void send(text.trim() ? `${text.trim()}\n${spoken}` : spoken); }} className="press h-11 rounded-[12px] bg-text px-3.5 text-sm font-semibold text-bg disabled:opacity-50">Review tasks</button>
+            {from === "today" && <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => {
+              const detail = [text.trim(), transcript.trim()].filter(Boolean).join("\n");
+              if (!window.dispatchEvent(new CustomEvent("today-plan-transcript", { detail, cancelable: true }))) {
+                setTranscript(null);
+                setText("");
+              }
+            }} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm">Use in Plan my day</button>}
             <button type="button" onClick={() => setTranscript(null)} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm text-muted">Discard transcript</button>
           </div>
         </div>

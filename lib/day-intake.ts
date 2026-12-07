@@ -1,0 +1,116 @@
+import { minuteOf, toHHMM } from "./planner-schedule";
+
+export const DAY_INTAKE_MAX = 24_000;
+export const MAX_DAY_ITEMS = 24;
+export type DayItem = { title: string; quote: string; kind: "task" | "routine"; minutes: number; start?: string; deadline?: string; uncertain?: boolean };
+export type DayPlacement = { index: number; start: string; end: string };
+const keyText = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+export const dayItemKey = (s: string) => keyText(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const time = String.raw`(?:[0-2]?\d:[0-5]\d\s*(?:[ap]\.?m\.?)?|(?:1[0-2]|[1-9])\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]))`;
+const range = new RegExp(`(?:\\b(?:from|prej|nga)\\s+)?(${time})\\s*(?:[–—-]|\\bto\\b|\\bderi\\b(?:\\s+n[ëe])?)\\s*(${time})(?![\\d:])`, "i");
+const at = new RegExp(`(?:\\b(?:at|ora|orën|oren|or[ëe]n)\\s+|n[ëe]\\s+(?:or[ëe]n?\\s+)?)(${time})(?![\\d:])`, "i");
+const deadline = new RegExp(`(?:\\bby\\s+|\\bdeadline\\s*:?\\s*|\\bderi(?:\\s+n[ëe])?\\s+(?:or[ëe]n?\\s+)?)(${time})(?![\\d:])`, "i");
+const duration = /(?:\bfor\s+|\bp[ëe]r\s+)?\b(\d+(?:[.,]\d+)?|one|two|three|four|half(?: an)?|nj[ëe]|dy|tre|tri|kat[ëe]r|gjysm[ëe])\s*(hours?|hrs?|h|min(?:utes?)?|m|or[ëe]|minuta?)(?!\p{L})/iu;
+const quantities: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, half: 0.5, "half an": 0.5, nje: 1, dy: 2, tre: 3, tri: 3, kater: 4, gjysme: 0.5 };
+const routine = /^(?:wake(?: up)?|zgjoh(?:em|u)|me u zgju|sleep|shkoj me fjet|breakfast|lunch|dinner|m[ëe]ngjes|drek[ëe]|dark[ëe]|break|pushim|bus|catch (?:the )?bus|autobus|meeting|takim|appointment|dentist|doctor|mjek|lecture|ligj[ëe]rat[ëea]|class|exam|provim)\b/iu;
+const namedTask = /^(?:study|finish|review|read|write|send|email|reply|call|work|build|fix|prepare|complete|edit|upload|pay|buy|pick up|practice|train|gym|learn|m[ëe]so|studio|p[ëe]rfundo|kryej|lexo|shkruaj|d[ëe]rgo|telefono|puno|rregullo|p[ëe]rgatit|edito|paguaj|blej|ushtro|me |t[ëe] )/iu;
+const otherDay = /\b(?:tomorrow|yesterday|next week|next monday|neser|nesër|dje|jav[ëe]n (?:tjet[ëe]r|e ardhshme))\b|\b\d{4}-\d{2}-\d{2}\b/iu;
+const invalidClock = /\b(?:[3-9]\d:[0-9]{2}|2[4-9]:[0-9]{2}|\d{1,2}:[6-9]\d)\b/;
+
+function readClock(raw: string): number {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*([ap])?/i.exec(raw);
+  if (!m) return NaN;
+  let h = Number(m[1]);
+  if (m[3]) h = h % 12 + (m[3].toLowerCase() === "p" ? 12 : 0);
+  const min = Number(m[2] ?? 0);
+  return h < 24 && min < 60 ? 60 * h + min : NaN;
+}
+
+export function dayClauses(note: string) {
+  return note.replace(/\b(?:my plan for today(?: is)?|plan my day|plani (?:im )?p[ëe]r sot)\s*[:,-]?\s*/gi, "")
+    .split(/\n+|;\s*|\.(?=\s+[\p{Lu}]|$)|,\s+(?=\D)|\s+(?:and then|then|and|pastaj|mande[jj]|dhe)\s+(?=(?:I (?:need|have|want|will)|at |from |n[ëe] ora?\s+|\d{1,2}:|study\b|finish\b|send\b|call\b|write\b|kryej\b|puno\b|lexo\b|me\s+|t[ëe]\s+))/iu)
+    .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+}
+
+export function localDayItem(quote: string): DayItem | undefined {
+  if (otherDay.test(quote) || invalidClock.test(quote) || /\b(?:don['’]t|won['’]t|shouldn['’]t|maybe|might|ndoshta|anulo)\b/iu.test(quote)) return;
+  const pair = range.exec(quote);
+  const timedPair = pair && (pair.index === 0 || /^(?:from|prej|nga)\b/i.test(pair[0]) || /[:ap]/i.test(pair[1]) || /[:ap]/i.test(pair[2])) ? pair : null;
+  const rawDeadline = deadline.exec(quote);
+  const by = rawDeadline && timedPair && rawDeadline.index >= timedPair.index && rawDeadline.index < timedPair.index + timedPair[0].length ? null : rawDeadline;
+  const timing = by === null ? timedPair ?? at.exec(quote) ?? new RegExp(`^(${time})(?=\\s+\\D|\\s*[:–—]\\s+)`, "i").exec(quote) : null;
+  const minutesMatch = duration.exec(quote);
+  let title = quote;
+  for (const part of [timing, by, minutesMatch]) if (part) title = title.replace(part[0], " ");
+  title = title.replace(/^(?:(?:today|sot|first|in the morning|in the afternoon|in the evening)\s+|(?:i\s+(?:(?:need|have|want)\s+to|will|am going to)|i['’]ll|duhet(?:\s+t[ëe])?|do t[ëe]|dua me|du me|kam me)\s+)+/iu, "")
+    .replace(/\b(?:today|sot|in the morning|in the afternoon|in the evening|t[ëe] m[ëe]ngjesit|pasdite|n[ëe] mbr[ëe]mje)\s*$/iu, "")
+    .replace(/^[\s,:–—-]+|[\s,.:–—-]+$/gu, "").replace(/\s+/g, " ").slice(0, 200);
+  if (!title || (!timing && !by && !namedTask.test(title) && !routine.test(title))) return;
+  const kind = routine.test(title) ? "routine" : "task";
+  let start = timing ? readClock(timing[1]) : NaN;
+  let end = timing?.[2] ? readClock(timing[2]) : NaN;
+  if (timing?.[2] && /p\.?m/i.test(timing[2]) && !/[ap]\.?m/i.test(timing[1]) && start < 720 && start + 720 < end) start += 720;
+  if (timing?.[2] && /p\.?m/i.test(timing[1]) && !/[ap]\.?m/i.test(timing[2]) && end < 720) end += 720;
+  const ambiguous = timing && !/[:ap]/i.test(timing[1]) && !timing[2] && start >= 60 && start <= 720 && !/\b(?:morning|afternoon|evening|m[ëe]ngjes|pasdite|mbr[ëe]mje)\b/iu.test(quote);
+  const adjusted = Number.isFinite(start) && start < 720 && /\b(?:afternoon|evening|pasdite|mbr[ëe]mje)\b/iu.test(quote) ? start + 720 : start;
+  const explicit = minutesMatch ? (quantities[dayItemKey(minutesMatch[1])] ?? Number(minutesMatch[1].replace(",", "."))) * (/^(?:h|or)/i.test(minutesMatch[2]) ? 60 : 1) : NaN;
+  const guess = kind === "routine" ? /^(wake|zgjoh|bus|autobus|catch)/iu.test(title) ? 15 : 45
+    : /^(study|work|build|prepare|finish|studio|m[ëe]so|puno|p[ëe]rgatit|p[ëe]rfundo)/iu.test(title) ? 60 : 30;
+  const span = Number.isFinite(end) && end > start ? end - start : Number.isFinite(explicit) && explicit > 0 ? explicit : guess;
+  const d = by ? readClock(by[1]) : NaN;
+  return { title, quote, kind, minutes: Math.max(5, Math.min(480, Math.round(span))),
+    ...(Number.isFinite(adjusted) && !ambiguous && (!timing?.[2] || end > start) ? { start: toHHMM(adjusted) } : {}),
+    ...(Number.isFinite(d) ? { deadline: toHHMM(d) } : {}),
+    ...(ambiguous || (Number.isFinite(end) && end <= start) ? { uncertain: true } : {}) };
+}
+
+type Window = { start: number; end: number };
+export function scheduleDayItems(items: DayItem[], { now, workStart, workEnd, busy, covered = new Map<number, number>() }: {
+  now: number; workStart: number; workEnd: number; busy: Window[]; covered?: Map<number, number>;
+}) {
+  const occupied = [...busy];
+  const maxBlocks = 30;
+  const blocks: DayPlacement[] = [];
+  const left = new Map<number, string>();
+  const available = (start: number, end: number) => end > start && start >= now && end <= 1439 &&
+    !occupied.some((b) => start < b.end && end > b.start);
+  function place(index: number, start: number, end: number) {
+    occupied.push({ start, end });
+    blocks.push({ index, start: toHHMM(start), end: toHHMM(end) });
+  }
+  // Reserve the times explicitly named before filling free time.
+  items.forEach((item, i) => {
+    if (item.uncertain) { left.set(i, "Time needs clarification"); return; }
+    if (!item.start) return;
+    const start = minuteOf(item.start), end = start + item.minutes;
+    if (available(start, end) && (!item.deadline || end <= minuteOf(item.deadline))) place(i, start, end);
+    else left.set(i, start < now ? "That time has passed" : "Requested time overlaps or does not fit");
+  });
+  const flexible = items.map((item, i) => ({ item, i })).filter(({ item }) => !item.start && !item.uncertain)
+    .sort((a, b) => (a.item.deadline ?? "24:00").localeCompare(b.item.deadline ?? "24:00"));
+  for (const { item, i } of flexible) {
+    if (item.kind === "routine") { left.set(i, "Needs a time"); continue; }
+    let remaining = Math.ceil(Math.max(0, item.minutes - (covered.get(i) ?? 0)) / 5) * 5;
+    if (!remaining) { left.set(i, "Already has time reserved"); continue; }
+    const limit = Math.min(workEnd, item.deadline ? minuteOf(item.deadline) : 1439);
+    let earliest = Math.ceil(Math.max(now, workStart) / 5) * 5;
+    while (remaining > 0 && blocks.length < maxBlocks) {
+      const span = Math.min(remaining, 90);
+      let start = earliest, used = span;
+      while (start + span <= limit && !available(start, start + span)) start += 5;
+      if (start + span > limit) {
+        start = earliest;
+        const minimum = Math.min(remaining, 15);
+        while (start + minimum <= limit && !available(start, start + minimum)) start += 5;
+        if (start + minimum > limit) break;
+        used = minimum;
+        while (used + 5 <= span && start + used + 5 <= limit && available(start, start + used + 5)) used += 5;
+      }
+      place(i, start, start + used);
+      remaining -= used;
+      earliest = start + used + (remaining ? 10 : 0);
+    }
+    if (remaining) left.set(i, `${remaining} min don't fit before the deadline or end of day`);
+  }
+  return { blocks: blocks.sort((a, b) => a.start.localeCompare(b.start)), left: Object.fromEntries(left) };
+}
