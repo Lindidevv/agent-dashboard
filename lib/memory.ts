@@ -669,6 +669,29 @@ function extractEntities(docs: Doc[]): { entities: GraphEntity[]; links: Map<str
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+// What Lind wrote or worked on lately, for turning into tasks (2026-12-07): captures, his notes, the
+// vault (journal, project pages), PC chat summaries, dashboard chats and Linear. Never mail (it has
+// its own narrow path), calendar, commits or reading; never the vault's own index/log/maintenance pages.
+export type RecentDoc = { id: string; kind: SourceKind; title: string; at: string; link: string; text: string };
+const TASK_KINDS = new Set<SourceKind>(["capture", "notes", "obsidian", "pcchat", "chat", "linear"]);
+const VAULT_NOISE = /^obsidian:(index\.md|log\.md|wiki\/(maintenance|synthesis)|raw\/|100 - Me\/(plans|Reviews)\/)/;
+export async function recentMemoryDocs(since: number, limit = 24): Promise<RecentDoc[]> {
+  const on = enabledSources();
+  return (await index()).docs
+    .filter((d) => TASK_KINDS.has(d.kind) && on[d.kind] && !d.parent && Date.parse(d.at) >= since && !VAULT_NOISE.test(d.id))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, limit)
+    .map((d) => ({
+      id: d.id,
+      kind: d.kind,
+      title: d.title,
+      at: d.at,
+      // Somewhere he can open it: the library item or chat page, a web link (Linear), or Memory's own card.
+      link: d.href && /^(\/[a-z]|https:\/\/)/.test(d.href) ? d.href : `/memory?doc=${encodeURIComponent(d.id)}`,
+      text: d.text.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/\n{3,}/g, "\n\n").trim(),
+    }));
+}
+
 // One record's opening text, for the graph's hover card — the graph itself only ships titles.
 export async function memoryPreview(id: string): Promise<{ id: string; title: string; kind: SourceKind; at: string; href?: string; text: string; more: boolean } | null> {
   const d = (await index()).docs.find((x) => x.id === id);

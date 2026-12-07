@@ -20,6 +20,7 @@ import { learningSundayTick } from "./learning-sunday";
 import { monitorTick } from "./monitor";
 import { sourcesTick } from "./sources";
 import { mailTick } from "./mail";
+import { memoryTasksTick } from "./memory-tasks";
 import { cancelRoom, createRoom, roomTick } from "./room";
 import { syncSkillsTick } from "./skills-sync";
 import { installSkillsFromGithub } from "./skills-github";
@@ -675,6 +676,7 @@ async function tick() {
         coachTick();
         mentorTick();
         goalReviewTick();
+        memoryTasksTick();
         sourcesTick();
         icsTick();
       } catch (e) {
