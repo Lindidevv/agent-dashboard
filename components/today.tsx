@@ -119,9 +119,11 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       const r = await post<IntakeReceipt>("/api/plan/intake", { draftId: intake.draftId });
       setReceipt(r);
       const local = `${r.tasks} task${r.tasks === 1 ? "" : "s"} on Today (${r.newTasks} new), ${r.blocks} time block${r.blocks === 1 ? "" : "s"} saved.`;
+      const notFullyPlaced = Object.values(intake.left).filter((reason) => !reason.startsWith("Already")).length;
+      const review = notFullyPlaced ? ` ${notFullyPlaced} item${notFullyPlaced === 1 ? "" : "s"} could not be fully scheduled. See why above.` : "";
       setMsg(local + (r.calendar === "synced" ? " Google Calendar synced."
         : r.calendar === "pending" ? " Google Calendar didn't sync yet. Your work is saved here."
-        : r.calendar === "not-connected" ? " Connect Google Calendar to mirror these blocks." : ""));
+        : r.calendar === "not-connected" ? " Connect Google Calendar to mirror these blocks." : "") + review);
       router.refresh();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -187,8 +189,9 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
           {intake.clarifications?.map((message) => <p key={message} className="text-sm text-warn">{message}</p>)}
           {intake.items.map((item, i) => <div key={i} className="rounded-[12px] bg-white/[0.04] px-3 py-2">
             <p className="text-[15px]">{item.title}</p>
-            <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.guessed ? " (estimate)" : ""}{item.deadline ? ` · due ${item.deadline}` : ""}</p>
-            {intake.blocks.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-hud">{b.start}–{b.end}{item.start ? " · fixed time" : ""}</p>)}
+            <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.guessed ? " (estimate)" : ""}{item.deadline ? ` · due ${item.deadline}` : ""}{item.priority ? ` · ${["", "Low", "Medium", "High"][item.priority]} priority` : ""}</p>
+            {item.notes && <p className="text-xs text-muted">{item.notes}</p>}
+            {intake.blocks.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-hud">{b.start}–{b.end}{item.windowEnd ? " · fits requested window" : item.start ? " · fixed time" : ""}</p>)}
             {intake.tentative?.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-muted">{b.start}–{b.end} · suggested only</p>)}
             {intake.left[i] && <p className="text-xs text-warn">{intake.left[i]}</p>}
           </div>)}
