@@ -5,7 +5,7 @@ import { activeGoals } from "./goals";
 import { readJournal } from "./journal";
 import { activeBlocks, readPlan } from "./plan-store";
 import { dataDir, userTz } from "./tenant";
-import { effortOf, listTodos, type Todo } from "./todos";
+import { effortOf, listTodos, similarTitle, type Todo } from "./todos";
 
 // Lind's work timeline (2026-12-07, Lind: "the pipeline should know what I did during the day, the
 // week and the month, so it understands what I'm dealing with and what matters more"). One plain-text
@@ -33,12 +33,15 @@ function blocksOf(day: string, nowClock?: string) {
   return { total: blocks.length, done, missed };
 }
 
+// Each day's finished tasks, one per kind of work: repeated copies (the same alert closed ten times)
+// would read as ten things done.
 function doneOn(all: Todo[], tz: string): Map<string, Todo[]> {
   const by = new Map<string, Todo[]>();
   for (const t of all) {
     if (!t.done || !t.doneAt || !Number.isFinite(Date.parse(t.doneAt))) continue;
     const d = dayString(tz, new Date(t.doneAt));
-    by.set(d, [...(by.get(d) ?? []), t]);
+    const day = by.get(d) ?? [];
+    if (!day.some((x) => similarTitle(x.title, t.title))) by.set(d, [...day, t]);
   }
   return by;
 }
