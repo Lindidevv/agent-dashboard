@@ -207,7 +207,7 @@ test("unreliable calendar cannot be overridden by a guessed availability respons
 });
 
 test("long phone dictation makes exam-ready tasks and mirrors only blocks that fit", async (t) => {
-  const date = "2026-12-15";
+  const date = "2026-12-02";
   t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T01:32:00Z") });
   saveCreds({ client_id: "fixture", client_secret: "fixture", refresh_token: "fixture" });
   eventsOverride = [
@@ -226,7 +226,7 @@ test("long phone dictation makes exam-ready tasks and mirrors only blocks that f
   try {
     // Existing Wake up is already synced. Applying the reviewed plan must not duplicate it.
     const prior = await preview("Wake up at 08:00");
-    assert.equal((await (await request({ draftId: prior.draftId })).json()).calendar, "synced");
+    const priorReceipt = await (await request({ draftId: prior.draftId })).json(); assert.equal(priorReceipt.calendar, "synced", JSON.stringify(priorReceipt));
     const before = writes.length;
     const draft = await preview(source);
     const blocksFor = (title: string) => draft.blocks.filter((b) => draft.items[b.index].title === title).map((b) => [b.start, b.end]);
