@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { dayString, type CalEvent, type PlanBlock } from "./calendar";
+import { addDays, dayString, type CalEvent, type PlanBlock } from "./calendar";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
 import { effortOf, remainingMin, type Todo } from "./todos";
 
@@ -144,15 +144,10 @@ function pickSlot(task: Todo, eligible: FreeSlot[], desired: number, remaining: 
 // Important first, and within that the deep work, so hard tasks claim the long blocks before small ones
 // nibble them away — but a small urgent task still goes before a deep task that can wait.
 export function placementOrder(tasks: Todo[], day: string): Todo[] {
-  const soon = addDaysLocal(day, 3);
+  const soon = addDays(day, 3);
   const important = (t: Todo) => t.priority >= 2 || !!t.goalId || t.source === "mentor" || (!!t.due && t.due.slice(0, 10) <= soon);
   const group = (t: Todo) => (important(t) ? 0 : 2) + (effortOf(t) === "deep" ? 0 : 1);
   return tasks.map((t, i) => ({ t, i })).sort((a, b) => group(a.t) - group(b.t) || a.i - b.i).map((x) => x.t);
-}
-function addDaysLocal(day: string, n: number): string {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
 }
 
 function placeTasks(day: string, free: FreeSlot[], tasks: Todo[], occupied: PlanBlock[], max: number): PlanBlock[] {
