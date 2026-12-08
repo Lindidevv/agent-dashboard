@@ -119,7 +119,9 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   if (timing?.[2] && /p\.?m/i.test(timing[1]) && !/[ap]\.?m/i.test(timing[2]) && end < 720) end += 720;
   const midnight = !!timing?.[2] && /^12(?::00)?\s*am$/i.test(timing[2]);
   if (midnight) end = 1440;
-  if (midnight && !/[ap]\.?m/i.test(timing![1]) && Number.isFinite(prior) && start < prior && start + 720 >= prior) start += 720;
+  const unmarkedMidnightStart = midnight && !/[ap]\.?m/i.test(timing![1]) && start < 720;
+  if (unmarkedMidnightStart && Number.isFinite(prior) && prior >= 720 && start + 720 >= prior) start += 720;
+  const ambiguousMidnightStart = unmarkedMidnightStart && start < 720;
   const ambiguous = timing && !/[:ap]/i.test(timing[1]) && !timing[2] && start >= 60 && start <= 720 && !/\b(?:morning|afternoon|evening|m[ëe]ngjes|pasdite|mbr[ëe]mje)\b/iu.test(quote);
   if (until && !/[ap]\.?m/i.test(until[1]) && Number.isFinite(prior) && end <= prior && end + 720 > prior) end += 720;
   const adjusted = Number.isFinite(start) && start < 720 && /\b(?:afternoon|evening|pasdite|mbr[ëe]mje)\b/iu.test(quote) ? start + 720 : start;
@@ -129,7 +131,7 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   const span = Number.isFinite(end) && end > start ? end - start : Number.isFinite(explicit) && explicit > 0 ? explicit : guess;
   const d = by ? readClock(by[1]) : NaN;
   return { title, quote, kind, minutes: Math.max(5, Math.min(480, Math.round(span))),
-    ...(Number.isFinite(adjusted) && !ambiguous && (!(timing?.[2] || until) || end > start) ? { start: toHHMM(adjusted) } : {}),
+    ...(Number.isFinite(adjusted) && !ambiguous && !ambiguousMidnightStart && (!(timing?.[2] || until) || end > start) ? { start: toHHMM(adjusted) } : {}),
     ...(Number.isFinite(d) ? { deadline: toHHMM(d) } : {}),
     ...(kind === "task" ? { priority: /\b(?:urgent|(?:top|high) priority|most important|must finish|exam|test|provim|urgjente)\b/i.test(body) || Number.isFinite(d) ? 3 : /\blow priority\b/i.test(body) ? 1 : intent?.priority ?? 2 } : {}),
     ...(intent?.notes ? { notes: intent.notes } : {}),
@@ -137,7 +139,7 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
     ...(quote.startsWith("~") || title === "Lunch with friends" ? { sequence: true } : {}),
     ...(title === "Lunch with friends" ? { movableRoutine: true } : {}),
     ...(!Number.isFinite(end) && !Number.isFinite(explicit) ? { guessed: true } : {}),
-    ...(ambiguous || (timing?.[2] && (!Number.isFinite(start) || !(end > start))) || (until && !(end > start)) ? { uncertain: true } : {}) };
+    ...(ambiguous || ambiguousMidnightStart || (timing?.[2] && (!Number.isFinite(start) || !(end > start))) || (until && !(end > start)) ? { uncertain: true } : {}) };
 }
 
 // Dictation often repeats a time range after a false start. Keep the task's subject and use the

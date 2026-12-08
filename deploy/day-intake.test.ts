@@ -72,6 +72,8 @@ test("literal English and Albanian ranges, clear deadlines, and invalid clocks",
   assert.equal(localDayItem("Call Arben tomorrow at 12:00"), undefined);
   assert.equal(localDayItem("Call Arben at 6")?.uncertain, true);
   assert.equal(localDayItem("Don't call Arben at 18:00"), undefined);
+  assert.equal(localDayItem("Study algorithms from 8:30 to 12am")?.uncertain, true);
+  assert.equal(localDayItem("Study algorithms from 8:30pm to 12am")?.start, "20:30");
 });
 
 test("flexible task splits around commitments, does not overlap or pass deadline", () => {
