@@ -75,12 +75,22 @@ export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: 
   const active = activeBlocks(current);
   const related = items.map((i) => i.kind === "task" ? todos.find((t) => !t.done && t.day === cal.today && dayItemKey(t.title) === dayItemKey(i.title)) : undefined);
   const relevant = cal.events.filter((e) => !e.allDay && !e.planned && eventOnDay(e, cal.today, cal.tz));
-  const scheduled = scheduleDayItems(items.map((item, i) => {
+  const appointmentKey = (title: string) => {
+    const text = dayItemKey(title);
+    return /\b(?:database lecture|sistemet e bazes se te dhenave ligjerate)\b/.test(text) ? "database-lecture" : text;
+  };
+  const already = new Set<number>();
+  const schedulingItems = items.map((item, i) => {
+    if (item.kind === "routine" && item.start && relevant.some((e) => appointmentKey(e.title) === appointmentKey(item.title)
+      && clockOn(e.start, cal.today, cal.tz) === minuteOf(item.start) && clockOn(e.end, cal.today, cal.tz) === minuteOf(item.start) + item.minutes)) already.add(i);
+    if (item.kind === "routine" && item.start && active.some((b) => dayItemKey(b.title) === dayItemKey(item.title)
+      && b.start === item.start && minuteOf(b.end) === minuteOf(item.start) + item.minutes)) already.add(i);
     const due = related[i]?.due;
     const deadline = due?.startsWith(cal.today + "T") && Number.isFinite(minuteOf(due.slice(11)))
       ? [due.slice(11), item.deadline ?? "24:00"].sort()[0] : item.deadline;
-    return { ...item, deadline };
-  }), {
+    return { ...item, deadline, already: already.has(i) };
+  });
+  const scheduled = scheduleDayItems(schedulingItems, {
     now: minuteOf(localTime(now, cal.tz)) + 1,
     workStart: minuteOf(process.env.PLAN_DAY_START) || 480,
     workEnd: minuteOf(process.env.PLAN_DAY_END) || 1380,

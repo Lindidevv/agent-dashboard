@@ -423,7 +423,7 @@ export function acknowledgeTaskDeletion(taskId: string) {
 
 // Apply one reviewed list atomically within the task store. Do not change an existing task's
 // deadline, estimate or status. The caller uses the returned IDs for every scheduled session.
-export function ensureDayTodos(day: string, items: { key: string; title: string; minutes: number; quote: string; deadline?: string }[], keyOf: (s: string) => string) {
+export function ensureDayTodos(day: string, items: { key: string; title: string; minutes: number; quote: string; notes?: string; priority?: Priority; deadline?: string }[], keyOf: (s: string) => string) {
   return withLock("todos", () => {
     const all = listTodos();
     const found = new Map(all.filter((x) => !x.done && x.day === day).map((x) => [keyOf(x.title), x]));
@@ -432,7 +432,7 @@ export function ensureDayTodos(day: string, items: { key: string; title: string;
     const tasks = items.map((i) => {
       const prior = found.get(i.key);
       if (prior) return prior;
-      const todo = clean({ id: newId(), title: i.title, day, notes: i.quote, estimateMin: i.minutes, due: i.deadline ? `${day}T${i.deadline}` : undefined, createdAt: at, updatedAt: at, source: "assistant" })!;
+      const todo = clean({ id: newId(), title: i.title, day, notes: i.notes ? `${i.notes}\n\nFrom your plan: ${i.quote.replace(/^~\s*/, "")}` : i.quote.replace(/^~\s*/, ""), priority: i.priority, estimateMin: i.minutes, due: i.deadline ? `${day}T${i.deadline}` : undefined, createdAt: at, updatedAt: at, source: "assistant" })!;
       all.push(todo);
       found.set(i.key, todo);
       added++;

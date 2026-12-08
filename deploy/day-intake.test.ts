@@ -22,6 +22,7 @@ const { dayClauses, localDayItem, scheduleDayItems } = await import("../lib/day-
 const day = "2026-12-07", note = "07:30 breakfast; Study databases from 09:30 to 11:30; send the proposal by 16:00; Finish the trailer for 90 minutes";
 let readFails = false, writeFails = false, eventStart = "2026-12-07T12:00:00+01:00";
 let syntheticTranscript = "";
+let eventsOverride: unknown[] | undefined;
 const writes: Record<string, any>[] = [];
 const mirrored = new Map<string, Record<string, any>>();
 const realFetch = globalThis.fetch;
@@ -45,8 +46,8 @@ globalThis.fetch = (async (input, init) => {
     mirrored.set(key, { id: key, ...event });
     return Response.json({ id: key });
   }
-  if (url.searchParams.has("privateExtendedProperty")) return Response.json({ items: [...mirrored.values()] });
-  return Response.json({ items: [{ id: "existing-lecture", summary: "Lecture", start: { dateTime: eventStart }, end: { dateTime: "2026-12-07T13:30:00+01:00" } }] });
+  if (url.searchParams.has("privateExtendedProperty")) return Response.json({ items: [...mirrored.values()].filter((e) => url.searchParams.get("privateExtendedProperty")?.endsWith(e.start.dateTime.slice(0, 10))) });
+  return Response.json({ items: eventsOverride ?? [{ id: "existing-lecture", summary: "Lecture", start: { dateTime: eventStart }, end: { dateTime: "2026-12-07T13:30:00+01:00" } }] });
 }) as typeof fetch;
 
 const request = (body: Record<string, unknown>) => POST(new Request("http://fixture.test/api/plan/intake", { method: "POST", body: JSON.stringify(body) }));
@@ -71,6 +72,8 @@ test("literal English and Albanian ranges, clear deadlines, and invalid clocks",
   assert.equal(localDayItem("Call Arben tomorrow at 12:00"), undefined);
   assert.equal(localDayItem("Call Arben at 6")?.uncertain, true);
   assert.equal(localDayItem("Don't call Arben at 18:00"), undefined);
+  assert.equal(localDayItem("Study algorithms from 8:30 to 12am")?.uncertain, true);
+  assert.equal(localDayItem("Study algorithms from 8:30pm to 12am")?.start, "20:30");
 });
 
 test("flexible task splits around commitments, does not overlap or pass deadline", () => {
@@ -203,4 +206,48 @@ test("unreliable calendar cannot be overridden by a guessed availability respons
   const issue = calendarIntakeIssue(new Error("Google sign-in expired (side-channel credential text)."));
   assert.match(issue, /sign-in has expired/);
   assert.doesNotMatch(issue, /credential text/);
+});
+
+test("long phone dictation makes exam-ready tasks and mirrors only blocks that fit", async (t) => {
+  const date = "2026-12-02";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T01:32:00Z") });
+  saveCreds({ client_id: "fixture", client_secret: "fixture", refresh_token: "fixture" });
+  eventsOverride = [
+    ["Sistemet e Bazës së të Dhënave (Ligjeratë)", "11:00", "12:30"],
+    ["Other class", "14:30", "16:00"],
+    ["Other seminar", "16:10", "17:40"],
+    ["Journal", "23:45", "23:59"],
+  ].map(([summary, start, end], i) => ({ id: `class-${i}`, summary, start: { dateTime: `${date}T${start}:00+01:00` }, end: { dateTime: `${date}T${end}:00+01:00` } }));
+  const source = "I need to wake up at 8am, get something to eat and be ready for the day. " +
+    "I learned the two lectures before, the two lectures that I have left on the algorithms are for an exam on Wednesday. " +
+    "I need to go to a lecture of databases from 11am to 1230pm. " +
+    "I need to go with my friends to go eat something and also to go to the office to get registered for work and travel and if I have time as well no nevermind scratch that " +
+    "and then when I done probably about like 2 to go to the library and learn algorithms from start to finish so from 3pm or 4pmish to 7pm " +
+    "and from there to go home, chill a bit and eat until 8, 8.30 and from 8.30 to 12am so to the end of the day to learn algorithms and revise everything. " +
+    "I have a list of all the questions and the actual exercises to practice. That's the end of the day.";
+  try {
+    // Existing Wake up is already synced. Applying the reviewed plan must not duplicate it.
+    const prior = await preview("Wake up at 08:00");
+    const priorReceipt = await (await request({ draftId: prior.draftId })).json(); assert.equal(priorReceipt.calendar, "synced", JSON.stringify(priorReceipt));
+    const before = writes.length;
+    const draft = await preview(source);
+    const blocksFor = (title: string) => draft.blocks.filter((b) => draft.items[b.index].title === title).map((b) => [b.start, b.end]);
+    assert.match(draft.left[draft.items.findIndex((i) => i.title === "Database lecture")], /Already/);
+    assert.deepEqual(blocksFor("Study remaining algorithms theory lectures"), [["08:45", "10:15"]]);
+    assert.deepEqual(blocksFor("Lunch with friends"), [["12:30", "13:15"]]);
+    assert.deepEqual(blocksFor("Register for Work and Travel"), [["13:15", "14:00"]]);
+    assert.deepEqual(blocksFor("Study algorithms at the library"), [["17:40", "19:00"]]);
+    assert.deepEqual(blocksFor("Review algorithms and practice exam questions"), [["20:30", "22:00"], ["22:10", "23:40"]]);
+    assert.equal(writes.length, before);
+    const receipt = await (await request({ draftId: draft.draftId })).json();
+    assert.equal(receipt.calendar, "synced");
+    assert.equal(receipt.newTasks, 4);
+    const saved = listTodos().filter((item) => item.day === date);
+    assert.deepEqual(saved.map(({ priority, estimateMin }) => [priority, estimateMin]), [[3, 90], [2, 45], [3, 180], [3, 210]]);
+    assert.match(saved.find((i) => i.title.startsWith("Review algorithms"))!.notes!, /question list/);
+    assert.ok(!writes.slice(before).some((e) => /wake up|database lecture/i.test(e.summary)));
+    assert.ok(writes.slice(before).some((e) => e.start.dateTime === `${date}T17:40:00` && e.extendedProperties.private.taskId));
+    assert.deepEqual(await (await request({ draftId: draft.draftId })).json(), receipt);
+    assert.equal(writes.length - before, draft.blocks.length);
+  } finally { eventsOverride = undefined; }
 });

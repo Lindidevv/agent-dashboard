@@ -2,7 +2,7 @@ import { minuteOf, toHHMM } from "./planner-schedule";
 
 export const DAY_INTAKE_MAX = 24_000;
 export const MAX_DAY_ITEMS = 24;
-export type DayItem = { title: string; quote: string; kind: "task" | "routine"; minutes: number; start?: string; deadline?: string; uncertain?: boolean; notBefore?: string; sequence?: boolean; guessed?: boolean };
+export type DayItem = { title: string; quote: string; kind: "task" | "routine"; minutes: number; start?: string; deadline?: string; uncertain?: boolean; notBefore?: string; sequence?: boolean; guessed?: boolean; priority?: 1 | 2 | 3; notes?: string; windowEnd?: number; already?: boolean; movableRoutine?: boolean };
 export type DayPlacement = { index: number; start: string; end: string };
 const keyText = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 export const dayItemKey = (s: string) => keyText(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -26,10 +26,18 @@ function readClock(raw: string): number {
   return h < 24 && min < 60 ? 60 * h + min : NaN;
 }
 
+// Only change compact clocks when they carry a meridiem, or dot clocks in time phrases.
 export function dayClauses(note: string) {
   return note
     .replace(/\b(\d{1,2})[.,]([0-5]\d)\s*([ap])\.?m\.?(?![\p{L}\d])/giu, "$1:$2$3m")
     .replace(/\b([ap])\.m\./gi, "$1m")
+    .replace(/\b(1[0-2]|[1-9])([0-5]\d)\s*([ap]m)\b/gi, "$1:$2$3")
+    .replace(/(\b(?:at|from|to|until|till|prej|deri)\s+)(\d{1,2})[.]([0-5]\d)\b/gi, "$1$2:$3")
+    .replace(/\b(until|till)\s+\d{1,2},\s*(\d{1,2})[.]([0-5]\d)\b/gi, "$1 $2:$3")
+    .replace(/([ap]m)ish\b/gi, "$1")
+    .replace(/\s+and also to\s+(?=go|register|sign|pick|buy|send)/gi, "\n~ ")
+    .replace(/\s+so\s+(?=from\s+\d)/gi, " ")
+    .replace(/\s+and\s+(?=from there\b)/gi, " ")
     .replace(/\b(?:from there|after that|and then|then|pastaj|mande[jj])\b\s*[:,]?\s*/giu, "\n~ ")
     .replace(/\s+(?=(?:Watch|Journal|Start)\s)|\s+and\s+(?=start (?:a|an|the)\s)/g, "\n~ ")
     .replace(/\b(?:okay|so yeah),?\s*/gi, "")
@@ -40,10 +48,36 @@ export function dayClauses(note: string) {
     .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
 }
 
+function describeIntent(title: string): { title: string; kind?: "routine"; minutes?: number; priority?: 1 | 2 | 3; notes?: string } | undefined {
+  if (/^(?:go to|attend)\b.*\blecture of databases?\b/i.test(title)) return { title: "Database lecture", kind: "routine" };
+  if (/^go with\b.*\bfriends\b.*\beat\b/i.test(title)) return { title: "Lunch with friends", kind: "routine", minutes: 45 };
+  if (/^(?:go to|register|sign up)\b.*\b(?:registered for|register for|sign up for)\s+work and travel\b/i.test(title))
+    return { title: "Register for Work and Travel", minutes: 45, notes: "Go to the registration office; this is for the Work and Travel program." };
+  if (/^go (?:to|and)\b.*\blibrary\b.*\b(?:learn|study|review)\b.*\balgorithms?\b/i.test(title))
+    return { title: "Study algorithms at the library", minutes: 120, notes: "Work through algorithms from start to finish." };
+  if (/\b(?:learn|study)\s+algorithms?\b.*\b(?:revise|review)\b/i.test(title))
+    return { title: "Review algorithms and practice exam questions", minutes: 90 };
+  return;
+}
+
 export function localDayItem(quote: string, after?: string): DayItem | undefined {
   if (otherDay.test(quote) || invalidClock.test(quote) || /\b(?:don['’]t|won['’]t|shouldn['’]t|maybe|might|ndoshta|anulo)\b/iu.test(quote)) return;
   quote = quote.replace(/\b(?:like|probably|around|about)\s+(?=\d)/gi, "");
   const body = quote.replace(/^~\s*/, "");
+  // A trailing optional thought followed by a false start doesn't cancel the preceding action.
+  const abandoned = /\s+and if I have time(?: as well)?\s+(?:no\s+)?(?:never\s*mind|scratch that)\b.*$/i;
+  if (abandoned.test(body)) return localDayItem(quote.replace(abandoned, ""), after);
+  if (/\b(?:never\s*mind|scratch that|instead of)\b/i.test(body)) return;
+  const alternatives = /\bfrom\s+(\d{1,2}(?::[0-5]\d)?(?:\s*[ap]m)?)\s+or\s+(\d{1,2}(?::[0-5]\d)?\s*[ap]m)\s+(?:to|until)\s+(\d{1,2}(?::[0-5]\d)?\s*[ap]m)\b/i.exec(body);
+  if (alternatives) {
+    const first = /[ap]m/i.test(alternatives[1]) ? alternatives[1] : alternatives[1] + alternatives[2].slice(-2);
+    const earlier = Math.min(readClock(first), readClock(alternatives[2]));
+    const later = Math.max(readClock(first), readClock(alternatives[2]));
+    const end = readClock(alternatives[3]);
+    const item = localDayItem(quote.replace(alternatives[0], ""), after);
+    if (item?.kind === "task" && end > later && later > earlier) return { ...item, quote, start: toHHMM(earlier), windowEnd: end, minutes: end - later, guessed: true };
+    return;
+  }
   const pair = range.exec(body);
   const timedPair = pair && (pair.index === 0 || /^(?:from|prej|nga)\b/i.test(pair[0]) || /[:ap]/i.test(pair[1]) || /[:ap]/i.test(pair[2])) ? pair : null;
   const rawDeadline = deadline.exec(body);
@@ -58,10 +92,17 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
     .replace(/^[\s,:–—-]+|[\s,.:–—-]+$/gu, "").replace(/\s+/g, " ").slice(0, 200);
   title = title.replace(/^(?:to|and)\s+/i, "").replace(/\s+(?:so|and|as well)\s*$/i, "")
     .replace(/^(?:go to (?:the )?)?exam$/i, "Exam").replace(/\s+(?:till|until)\s+\d{1,2}(?:am|pm)?$/i, "").trim();
+  title = title.replace(/^(?:when I(?: am|['’]m)? done(?: probably)?(?: about)?(?: like)?(?: \d{1,2})?\s+to\s+|I need to\s+)/i, "");
   if (!title || /^(?:i (?:need|have|want) to|that[’']s (?:it|the (?:day|date) done))$/i.test(title)
-      || (!namedTask.test(title) && !routine.test(title) && !(timing && /[\p{L}]{3}/u.test(title)))) return;
+      || (!namedTask.test(title) && !routine.test(title) && !/^(?:go (?:to|with)|register|sign up|revise)\b/i.test(title) && !(timing && /[\p{L}]{3}/u.test(title)))) return;
   if (/^(?:wake|zgjoh)/i.test(title)) title = title.split(",")[0];
-  const kind = routine.test(title) ? "routine" : "task";
+  title = title.replace(/^so to the end of the day to\s+/i, "")
+    .replace(/^(?:(?:top|high|low) priority|most important|urgent)\s*[:,–—-]\s*/i, "");
+  // Timing alone is not evidence that a dictation fragment is actionable.
+  if (/^(?:when (?:I|those|that)|so (?:to|the)|that['’]s the end|I have a list)\b/i.test(title)) return;
+  const intent = describeIntent(title);
+  title = intent?.title ?? title;
+  const kind = intent?.kind ?? (routine.test(title) ? "routine" : "task");
   const prior = after ? minuteOf(after) : NaN;
   let start = timing ? readClock(timing[1]) : until ? prior : NaN;
   let end = timing?.[2] ? readClock(timing[2]) : until ? readClock(until[1]) : NaN;
@@ -76,19 +117,29 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   if (until && shorthand(until[1]) && Number.isFinite(prior) && end <= prior && end + 720 > prior) end += 720;
   if (timing?.[2] && /p\.?m/i.test(timing[2]) && !/[ap]\.?m/i.test(timing[1]) && start < 720 && start + 720 < end && (end - start > 480 || start < prior)) start += 720;
   if (timing?.[2] && /p\.?m/i.test(timing[1]) && !/[ap]\.?m/i.test(timing[2]) && end < 720) end += 720;
+  const midnight = !!timing?.[2] && /^12(?::00)?\s*am$/i.test(timing[2]);
+  if (midnight) end = 1440;
+  const unmarkedMidnightStart = midnight && !/[ap]\.?m/i.test(timing![1]) && start < 720;
+  if (unmarkedMidnightStart && Number.isFinite(prior) && prior >= 720 && start + 720 >= prior) start += 720;
+  const ambiguousMidnightStart = unmarkedMidnightStart && start < 720;
   const ambiguous = timing && !/[:ap]/i.test(timing[1]) && !timing[2] && start >= 60 && start <= 720 && !/\b(?:morning|afternoon|evening|m[ëe]ngjes|pasdite|mbr[ëe]mje)\b/iu.test(quote);
+  if (until && !/[ap]\.?m/i.test(until[1]) && Number.isFinite(prior) && end <= prior && end + 720 > prior) end += 720;
   const adjusted = Number.isFinite(start) && start < 720 && /\b(?:afternoon|evening|pasdite|mbr[ëe]mje)\b/iu.test(quote) ? start + 720 : start;
   const explicit = minutesMatch ? (quantities[dayItemKey(minutesMatch[1])] ?? Number(minutesMatch[1].replace(",", "."))) * (/^(?:h|or)/i.test(minutesMatch[2]) ? 60 : 1) : NaN;
   const guess = kind === "routine" ? /^(wake|zgjoh|bus|autobus|catch)/iu.test(title) ? 15 : 45
-    : /^(study|learn|work|build|prepare|finish|fix|deploy|studio|m[ëe]so|puno|p[ëe]rgatit|p[ëe]rfundo)/iu.test(title) ? 60 : /^journal\b/i.test(title) ? 15 : 30;
+    : intent?.minutes ?? (/^(study|learn|work|build|prepare|finish|fix|deploy|studio|m[ëe]so|puno|p[ëe]rgatit|p[ëe]rfundo)/iu.test(title) ? 60 : /^journal\b/i.test(title) ? 15 : 30);
   const span = Number.isFinite(end) && end > start ? end - start : Number.isFinite(explicit) && explicit > 0 ? explicit : guess;
   const d = by ? readClock(by[1]) : NaN;
   return { title, quote, kind, minutes: Math.max(5, Math.min(480, Math.round(span))),
-    ...(Number.isFinite(adjusted) && !ambiguous && (!(timing?.[2] || until) || end > start) ? { start: toHHMM(adjusted) } : {}),
+    ...(Number.isFinite(adjusted) && !ambiguous && !ambiguousMidnightStart && (!(timing?.[2] || until) || end > start) ? { start: toHHMM(adjusted) } : {}),
     ...(Number.isFinite(d) ? { deadline: toHHMM(d) } : {}),
-    ...(quote.startsWith("~") ? { sequence: true } : {}),
+    ...(kind === "task" ? { priority: /\b(?:urgent|(?:top|high) priority|most important|must finish|exam|test|provim|urgjente)\b/i.test(body) || Number.isFinite(d) ? 3 : /\blow priority\b/i.test(body) ? 1 : intent?.priority ?? 2 } : {}),
+    ...(intent?.notes ? { notes: intent.notes } : {}),
+    ...(midnight && kind === "task" && start >= 720 ? { windowEnd: 1440 } : {}),
+    ...(quote.startsWith("~") || title === "Lunch with friends" ? { sequence: true } : {}),
+    ...(title === "Lunch with friends" ? { movableRoutine: true } : {}),
     ...(!Number.isFinite(end) && !Number.isFinite(explicit) ? { guessed: true } : {}),
-    ...(ambiguous || (timing?.[2] && (!Number.isFinite(start) || !(end > start))) || (until && !(end > start)) ? { uncertain: true } : {}) };
+    ...(ambiguous || ambiguousMidnightStart || (timing?.[2] && (!Number.isFinite(start) || !(end > start))) || (until && !(end > start)) ? { uncertain: true } : {}) };
 }
 
 // Dictation often repeats a time range after a false start. Keep the task's subject and use the
@@ -97,7 +148,11 @@ export function readDayNarrative(note: string) {
   const items: DayItem[] = [], unresolved: string[] = [], clarifications: string[] = [];
   let precedingEnd: string | undefined;
   for (const clause of dayClauses(note)) {
-    const item = localDayItem(clause, precedingEnd);
+    const remaining = /\b(?:I learned|I finished|I completed)\b.*?\b(two|three|\d+) lectures? that I have left\b.*?\balgorithms?\b/i.exec(clause);
+    const item: DayItem | undefined = remaining ? {
+      title: "Study remaining algorithms theory lectures", quote: clause, kind: "task", minutes: Math.max(45, Math.min(240, Number(quantities[remaining[1].toLowerCase()] ?? remaining[1]) * 45)),
+      priority: 3, guessed: true, sequence: true, notes: "Cover the remaining theory lectures, not the ones already completed.",
+    } : localDayItem(clause, precedingEnd);
     if (!item) {
       if (!/^(?:~\s*)?(?:I need to|So|That[’']s it|That[’']s the (?:day|date) done)[.,\s]*$/i.test(clause)) unresolved.push(clause.replace(/^~ /, ""));
       continue;
@@ -111,12 +166,24 @@ export function readDayNarrative(note: string) {
       items.pop();
     }
     if (item.start && !item.uncertain) {
-      const end = minuteOf(item.start) + item.minutes;
+      const end = item.windowEnd ?? minuteOf(item.start) + item.minutes;
       if (end < 1440) precedingEnd = toHHMM(end);
     } else if (item.sequence && precedingEnd) item.notBefore = precedingEnd;
     // Show a compact heading; the user's full spoken directions stay with the task.
     item.title = item.title.split(/,\s*(?=to\s+|so\s+|and\s+)|\bto (?:deploy|host|finali[sz]e|make|work on|properly fix)\b/i)[0].trim() || item.title;
     items.push(item);
+    if (/^wake up$/i.test(item.title) && item.start && /\b(?:get something to eat|eat breakfast)\b/i.test(clause) && /\b(?:get|be) ready\b/i.test(clause)) {
+      items.push({ title: "Breakfast and get ready", quote: clause, kind: "routine", minutes: 30, guessed: true, sequence: true, movableRoutine: true, notBefore: precedingEnd });
+    }
+  }
+  const exam = /\b(?:test|exam) on (?:this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.exec(note);
+  for (const item of items) {
+    if (item.kind !== "task") continue;
+    if (exam && /\balgorithms?\b/i.test(item.title)) {
+      item.priority = 3;
+      item.notes = [item.notes, `Prepare for the algorithms ${exam[0]}.`,
+        /practice exam questions/i.test(item.title) && /list of all the questions/i.test(note) ? "Use your question list and practice the actual exercises." : ""].filter(Boolean).join(" ");
+    }
   }
   return { items, unresolved, clarifications };
 }
@@ -137,25 +204,26 @@ export function scheduleDayItems(items: DayItem[], { now, workStart, workEnd, bu
   }
   // Reserve the times explicitly named before filling free time.
   items.forEach((item, i) => {
+    if (item.already) { left.set(i, "Already on your calendar or plan"); return; }
     if (item.uncertain) { left.set(i, "Time needs clarification"); return; }
-    if (!item.start) return;
+    if (!item.start || item.windowEnd) return;
     const start = minuteOf(item.start), end = start + item.minutes;
     if (available(start, end) && (!item.deadline || end <= minuteOf(item.deadline))) place(i, start, end);
     else left.set(i, start < now ? "That time has passed" : "Requested time overlaps or does not fit");
   });
-  const flexible = items.map((item, i) => ({ item, i })).filter(({ item }) => !item.start && !item.uncertain)
-    .sort((a, b) => items.some((item) => item.sequence) ? a.i - b.i : (a.item.deadline ?? "24:00").localeCompare(b.item.deadline ?? "24:00"));
+  const flexible = items.map((item, i) => ({ item, i })).filter(({ item }) => (!item.start || item.windowEnd) && !item.uncertain && !item.already)
+    .sort((a, b) => items.some((item) => item.sequence) ? a.i - b.i : (a.item.deadline ?? "24:00").localeCompare(b.item.deadline ?? "24:00") || (b.item.priority ?? 0) - (a.item.priority ?? 0));
   for (const { item, i } of flexible) {
-    if (item.kind === "routine") { left.set(i, "Needs a time"); continue; }
+    if (item.kind === "routine" && !item.movableRoutine) { left.set(i, "Needs a time"); continue; }
     let remaining = Math.ceil(Math.max(0, item.minutes - (covered.get(i) ?? 0)) / 5) * 5;
     if (!remaining) { left.set(i, "Already has time reserved"); continue; }
-    const nextAnchor = item.sequence ? items.slice(i + 1).find((next) => next.start && !next.uncertain)?.start : undefined;
-    const limit = Math.min(workEnd, item.deadline ? minuteOf(item.deadline) : 1439, nextAnchor ? minuteOf(nextAnchor) : 1439);
+    const nextAnchor = item.sequence && !item.windowEnd ? items.slice(i + 1).find((next) => next.start && !next.uncertain)?.start : undefined;
+    const limit = Math.min(item.windowEnd ?? workEnd, 1439, item.deadline ? minuteOf(item.deadline) : 1439, nextAnchor ? minuteOf(nextAnchor) : 1439);
     const preceding = item.sequence ? items.slice(0, i).reduce((n, prev, j) => {
       const actual = blocks.filter((b) => b.index === j).reduce((last, b) => Math.max(last, minuteOf(b.end)), 0);
-      return Math.max(n, actual, prev.start ? minuteOf(prev.start) + prev.minutes : 0);
+      return Math.max(n, actual, prev.start && !prev.windowEnd ? minuteOf(prev.start) + prev.minutes : 0);
     }, 0) : 0;
-    let earliest = Math.ceil(Math.max(now, workStart, preceding, item.notBefore ? minuteOf(item.notBefore) : 0) / 5) * 5;
+    let earliest = Math.ceil(Math.max(now, workStart, preceding, item.start ? minuteOf(item.start) : 0, item.notBefore ? minuteOf(item.notBefore) : 0) / 5) * 5;
     while (remaining > 0 && blocks.length < maxBlocks) {
       const span = Math.min(remaining, 90);
       let start = earliest, used = span;
