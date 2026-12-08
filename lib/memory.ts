@@ -678,7 +678,8 @@ const VAULT_NOISE = /^obsidian:(index\.md|log\.md|wiki\/(maintenance|synthesis)|
 export async function recentMemoryDocs(since: number, limit = 24): Promise<RecentDoc[]> {
   const on = enabledSources();
   return (await index()).docs
-    .filter((d) => TASK_KINDS.has(d.kind) && on[d.kind] && !d.parent && Date.parse(d.at) >= since && !VAULT_NOISE.test(d.id))
+    // + his journal and what he told the Buddy (records in Memory's "Journal" group): the day in his own words.
+    .filter((d) => ((TASK_KINDS.has(d.kind) && on[d.kind]) || (d.kind === "calendar" && d.group === "journal")) && !d.parent && Date.parse(d.at) >= since && !VAULT_NOISE.test(d.id))
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, limit)
     .map((d) => ({

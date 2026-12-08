@@ -7,7 +7,7 @@ import { askJSON } from "./ask";
 import { addEntry } from "./journal";
 import { solJSON } from "./sol";
 import { activeBlocks, addBlock, readPlan, removeBlock } from "./plan-store";
-import { addTodo, listTodos, removeTodo } from "./todos";
+import { addTodo, listTodos, removeTodo, type Effort } from "./todos";
 
 // "Say it" (v5.2, Lind's pick: one mic that sorts). Whatever Lind says or types on Today or Goals —
 // "gym at 6 for an hour, finish the 383 pitch today, new goal: save 2k by March" — is split into
@@ -26,8 +26,8 @@ import { addTodo, listTodos, removeTodo } from "./todos";
 // his calendar and pinned blocks; and saving anything for today re-fits the day (lib/autopilot fitDay).
 
 export type SayItem =
-  | { kind: "task"; title: string; day: string; estimateMin?: number; estimateSaid?: boolean; priority?: 0 | 1 | 2 | 3; due?: string; goalId?: string; notes?: string; steps?: string[] }
-  | { kind: "block"; title: string; day: string; start?: string; length: number; goalId?: string; notes?: string; steps?: string[] }
+  | { kind: "task"; title: string; day: string; estimateMin?: number; estimateSaid?: boolean; priority?: 0 | 1 | 2 | 3; due?: string; goalId?: string; notes?: string; steps?: string[]; effort?: Effort }
+  | { kind: "block"; title: string; day: string; start?: string; length: number; goalId?: string; notes?: string; steps?: string[]; effort?: Effort }
   | { kind: "event"; title: string; date: string; start?: string; end?: string; notes?: string }
   | { kind: "goal"; title: string; horizon: GoalHorizon; next: string; why: string; due?: string; weeklyMin?: number; notes?: string }
   | { kind: "habit"; title: string; icon: string; target: number; step: number; unit: string; days: number[] };
@@ -45,13 +45,15 @@ const hhmm = (v: unknown) => {
 };
 
 const SYSTEM = `You turn what Lind just said (often spoken, maybe Albanian or English, maybe rambling) into items for his day planner. Return JSON {"items": [...]}, one item per thing he asked for, in the order he said them. Kinds:
-{"kind":"task","title":string,"day":"YYYY-MM-DD","estimateMin":number,"estimateSaid":boolean,"priority":0-3,"due":"YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" | null,"goalId":string|null,"notes":string|null,"steps":[string]}
+{"kind":"task","title":string,"day":"YYYY-MM-DD","estimateMin":number,"estimateSaid":boolean,"priority":0-3,"due":"YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" | null,"goalId":string|null,"notes":string|null,"steps":[string],"effort":"deep"|"light"}
   — something to get done, no fixed time ("finish the pitch today", "call the bank tomorrow").
   estimateMin is ALWAYS set: the minutes he names ("takes about two hours" = 120, estimateSaid true); otherwise your honest guess of how long it takes him, with the notes and steps in mind (a call 15, an email 15–30, writing or building 60–180), estimateSaid false.
-{"kind":"block","title":string,"day":"YYYY-MM-DD","start":"HH:MM"|null,"length":minutes,"goalId":string|null,"notes":string|null,"steps":[string]}
+{"kind":"block","title":string,"day":"YYYY-MM-DD","start":"HH:MM"|null,"length":minutes,"goalId":string|null,"notes":string|null,"steps":[string],"effort":"deep"|"light"}
   — time HE sets aside to do something himself ("gym at 6 for an hour", "two hours of coding after lunch", "study from 15 to 17"). start null = the next free time today.
 {"kind":"event","title":string,"date":"YYYY-MM-DD","start":"HH:MM"|null,"end":"HH:MM"|null,"notes":string|null}
   — an appointment with other people or a fixed thing ("dentist Thursday at 10", "meeting with Arben at 3", "exam on the 24th").
+  Work he does on his own at a time he names is ALWAYS a block, never an event: "study for the exam at 10", "library at 4 to study algorithms", "finish the clinic website at 8". Only the exam, the lecture or the meeting itself is an event.
+effort (tasks and blocks): "deep" when it needs long unbroken focus (studying, writing, building, coding, designing, anything over an hour of thinking); "light" for quick or shallow things (messages, calls, forms, errands, the gym).
 {"kind":"goal","title":string,"horizon":"now"|"short"|"long","next":string,"why":string,"due":"YYYY-MM-DD"|null,"weeklyMin":number|null,"notes":string|null}
   — "new goal", "I want to … by …". horizon: now = this week, short = this month or quarter, long = beyond. next = the first concrete step. weeklyMin = time a week he names, else null.
 {"kind":"habit","title":string,"icon":one emoji,"target":number,"step":number,"unit":string,"days":[0-6]}
@@ -140,6 +142,9 @@ const stepList = (v: unknown) => {
   return steps.length ? steps : undefined;
 };
 
+// Only when the model judged it, so an item without one stays the shape it always was.
+const effortIn = (v: unknown): { effort?: Effort } => (v === "deep" || v === "light" ? { effort: v } : {});
+
 // The model's items, checked: known kinds, real dates and times, goal ids that exist.
 export function cleanItems(raw: unknown, today: string, goalIds: Set<string>): SayItem[] {
   const out: SayItem[] = [];
@@ -156,10 +161,10 @@ export function cleanItems(raw: unknown, today: string, goalIds: Set<string>): S
       const est = Number(x.estimateMin);
       const pr = Number(x.priority);
       // No estimate from the model: half an hour, marked as a guess, so the planner can still book it.
-      out.push({ kind: "task", title, day, due, goalId, estimateMin: est > 0 ? Math.min(600, Math.round(est)) : 30, estimateSaid: est > 0 && x.estimateSaid === true, priority: [0, 1, 2, 3].includes(pr) ? (pr as 0 | 1 | 2 | 3) : undefined, notes, steps });
+      out.push({ kind: "task", title, day, due, goalId, estimateMin: est > 0 ? Math.min(600, Math.round(est)) : 30, estimateSaid: est > 0 && x.estimateSaid === true, priority: [0, 1, 2, 3].includes(pr) ? (pr as 0 | 1 | 2 | 3) : undefined, notes, steps, ...effortIn(x.effort) });
     } else if (x.kind === "block") {
       const len = Number(x.length);
-      out.push({ kind: "block", title, day, start: hhmm(x.start), length: len >= 10 ? Math.min(240, Math.round(len)) : 60, goalId, notes, steps });
+      out.push({ kind: "block", title, day, start: hhmm(x.start), length: len >= 10 ? Math.min(240, Math.round(len)) : 60, goalId, notes, steps, ...effortIn(x.effort) });
     } else if (x.kind === "event") {
       const date = typeof x.date === "string" && DAY.test(x.date) ? x.date : today;
       out.push({ kind: "event", title, date, start: hhmm(x.start), end: hhmm(x.end), notes });
@@ -220,20 +225,20 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
           out.push({ kind: "task", label: `Task · ${twin.title} (already on your list)`, warn: "You already had this one open — kept the one you had." });
           continue;
         }
-        const t = addTodo({ title: it.title, day: it.day, estimateMin: it.estimateMin, priority: it.priority, due: it.due, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" });
+        const t = addTodo({ title: it.title, day: it.day, estimateMin: it.estimateMin, priority: it.priority, due: it.due, goalId: it.goalId, notes: it.notes, subtasks: it.steps, effort: it.effort, source: "assistant" });
         out.push({ kind: "task", label: `Task · ${t.title}${it.day !== today ? ` · ${fmtDay(it.day, today)}` : ""}`, undo: { kind: "task", id: t.id } });
       } else if (it.kind === "block") {
         let start = it.start;
         if (!start) {
           if (it.day !== today) {
-            const t = addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" });
+            const t = addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, effort: it.effort, source: "assistant" });
             out.push({ kind: "task", label: `Task · ${t.title} · ${fmtDay(it.day, today)} (no time given)`, undo: { kind: "task", id: t.id } });
             continue;
           }
           const busy = await calendarBusyOrNull().catch(() => null);
           if (!busy) {
             // Unknown is not free: keep it as a task for today and let him (or the next re-plan) place it.
-            const t = addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" });
+            const t = addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, effort: it.effort, source: "assistant" });
             out.push({ kind: "task", label: `Task · ${t.title} (no time yet)`, undo: { kind: "task", id: t.id }, warn: "Couldn't read your calendar, so it isn't placed yet — say a time or tap Fit my day." });
             continue;
           }
@@ -243,8 +248,9 @@ export async function applySay(items: SayItem[]): Promise<SayResult[]> {
             continue;
           }
         }
-        // A block has no notes of its own: details live on a task linked to it.
-        const task = it.notes || it.steps?.length ? addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, source: "assistant" }) : undefined;
+        // A block has no notes of its own: details live on a task linked to it. 2026-12-07: deep work always gets
+        // its task too, so the block, the task list and TickTick are one thing (a gym hour stays just a block).
+        const task = it.notes || it.steps?.length || it.effort === "deep" ? addTodo({ title: it.title, day: it.day, estimateMin: it.length, goalId: it.goalId, notes: it.notes, subtasks: it.steps, effort: it.effort, source: "assistant" }) : undefined;
         // A time he named is his: pinned, so re-plans flow around it. A clash is said, not silently fixed.
         const warn = it.start ? await clashWith(it.day, start, it.length) : undefined;
         let b: ReturnType<typeof addBlock>;
