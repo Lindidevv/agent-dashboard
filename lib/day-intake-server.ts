@@ -1,5 +1,5 @@
 import { agenda, calendarConnected, calendarReadable, dayString, type CalEvent } from "./calendar";
-import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
+import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, negatedDayAction, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
 import { groqJSON } from "./groq";
 import { solJSON } from "./sol";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
@@ -24,7 +24,7 @@ export async function extractDayItems(note: string, day: string) {
       if (!x || !Number.isInteger(x.index) || read.has(x.index) || typeof x.title !== "string" || x.kind !== "task") continue;
       const quote = unresolved[x.index];
       // Never allow a model to override explicit clocks, date intent or negation.
-      if (!quote || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
+      if (!quote || negatedDayAction(quote) || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
       const title = x.title.trim().replace(/\s+/g, " ");
       const source = dayItemKey(quote);
       // Retain the writer's own language, and require the proposed title to come from their words.

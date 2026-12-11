@@ -37,17 +37,20 @@ const clockWordPattern = Object.keys(clockWords).map((word) => word.replace(/e/g
 const minuteWords: Record<string, string> = { fifteen: "15", thirty: "30", "forty five": "45", "forty-five": "45" };
 function normalizeSpokenClocks(note: string) {
   const withWords = new RegExp(`(\\b(?:at|from|to|until|till|prej|nga|deri(?: n[ëe])?)(?:\\s+or[ëe]s?n?)?\\s+)(${clockWordPattern})(?:\\s+(fifteen|thirty|forty[- ]five))?(?=\\s|[,.!?;]|$)`, "giu");
-  return note.replace(withWords, (whole, prefix: string, hr: string, mins?: string, offset?: number, body?: string) => {
+  let unmarked = false;
+  const text = note.replace(withWords, (whole, prefix: string, hr: string, mins: string | undefined, offset: number, body: string) => {
     // 'to one' is normally prose; only treat it as a clock after a likely range beginning.
     if (/^to\s/i.test(prefix) && !/\bfrom\s+(?:\d{1,2}(?::\d{2})?|[a-z]+(?:[- ](?:fifteen|thirty|forty[- ]five))?)(?:\s*[ap]m)?\s*$/i.test(body?.slice(Math.max(0, Number(offset) - 40), Number(offset)) ?? "")) return whole;
+    if (!/^\s*[ap]\.?m\.?\b/i.test(body.slice(offset + whole.length))) unmarked = true;
     return `${prefix}${clockWords[dayItemKey(hr)]}${mins ? ":" + minuteWords[mins.toLowerCase()] : ""}`;
   });
+  return { text, unmarked };
 }
 
 // Only change compact clocks when they carry a meridiem, or dot clocks in time phrases.
 export function dayClauses(note: string) {
   const normalized = note.replace(/\b(from|prej|nga)\s+or[ëe](?:n|s)?\s+/giu, "$1 ");
-  return normalizeSpokenClocks(normalized)
+  return normalized
     .replace(/(\b(?:from|at|prej|nga|to|until|till|deri(?: n[ëe])?)\s+)(noon|midnight|mesdit[ëe]|mesnat[ëe])\b/giu,
       (_, prefix, word) => prefix + (/^(?:noon|mesdit)/i.test(word) ? "12:00pm" : "12:00am"))
     .replace(/\b(\d{1,2})[.,]([0-5]\d)\s*([ap])\.?m\.?(?![\p{L}\d])/giu, "$1:$2$3m")
@@ -106,16 +109,22 @@ function describeIntent(title: string): { title: string; kind?: "routine"; minut
   return;
 }
 
+const reasonBoundary = /\s+(?:because|so that|the reason|sepse)\b/iu;
+export const negatedDayAction = (text: string) => /\b(?:not|never|cannot|(?:don|won|shouldn|can|couldn|wouldn|didn|isn|aren|mustn)['’]t|nuk|mos|s['’](?=\p{L})|anulo)\b/iu.test(text.split(reasonBoundary)[0]);
+
 export function localDayItem(quote: string, after?: string): DayItem | undefined {
-  // A reference to yesterday in the reason is not the date of the stated booking.
-  const dateText = quote.split(/\s+(?:because|so that|the reason|sepse)\b/iu)[0];
-  if (otherDay.test(dateText) || invalidClock.test(quote) || /\b(?:don['’]t|won['’]t|shouldn['’]t|maybe|might|ndoshta|anulo)\b/iu.test(quote)) return;
+  const sourceQuote = quote;
+  const wordClock = normalizeSpokenClocks(quote.split(reasonBoundary)[0]);
+  quote = wordClock.text;
+  // Use the action, not its rationale, for clocks and grammatical intent.
+  const dateText = quote;
+  if (otherDay.test(dateText) || invalidClock.test(dateText) || /\b(?:maybe|might|ndoshta)\b/iu.test(dateText)) return;
   quote = quote.replace(/\b(?:like|probably|around|about)\s+(?=\d)/gi, "");
   const body = quote.replace(/^~\s*/, "");
   // A trailing optional thought followed by a false start doesn't cancel the preceding action.
   const abandoned = /\s+and if I have time(?: as well)?\s+(?:no\s+)?(?:never\s*mind|scratch that)\b.*$/i;
   if (abandoned.test(body)) return localDayItem(quote.replace(abandoned, ""), after);
-  if (/\b(?:never\s*mind|scratch that|instead of)\b/i.test(body)) return;
+  if (negatedDayAction(dateText) || /\b(?:never\s*mind|scratch that|instead of)\b/i.test(body)) return;
   const alternatives = /\bfrom\s+(\d{1,2}(?::[0-5]\d)?(?:\s*[ap]m)?)\s+or\s+(\d{1,2}(?::[0-5]\d)?\s*[ap]m)\s+(?:to|until)\s+(\d{1,2}(?::[0-5]\d)?\s*[ap]m)\b/i.exec(body);
   if (alternatives) {
     const first = /[ap]m/i.test(alternatives[1]) ? alternatives[1] : alternatives[1] + alternatives[2].slice(-2);
@@ -137,8 +146,22 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   const minutesMatch = duration.exec(quote);
   const until = !timing && !by ? new RegExp(`\\b(?:until|till)\\s+(${time})(?![\\d:])`, "i").exec(body) : null;
   let title = body;
-  const reason = /\s+(?:because|so that|the reason|sepse)\b/iu.exec(title);
-  if (reason && timing && timing.index < reason.index) title = title.slice(0, reason.index);
+  // A daypart is a clock modifier only when adjacent; the task or its rationale may name
+  // a different time of day without changing the interval.
+  const prefix = timing ? title.slice(0, timing.index).match(
+    /(?:^|[\s,])(?:in the |n[ëe] |t[ëe] )(morning|afternoon|evening|m[ëe]ngjes(?:it)?|pasdite|mbr[ëe]mje)[\s,]*$/iu
+  ) : null;
+  const suffix = timing ? title.slice(timing.index + timing[0].length).match(
+    /^\s*(?:(?:in the |n[ëe] |t[ëe] )(morning|afternoon|evening|m[ëe]ngjes(?:it)?|pasdite|mbr[ëe]mje)(?![\p{L}])|(morning|afternoon|evening|m[ëe]ngjes(?:it)?|pasdite|mbr[ëe]mje)(?=\s*(?:[,.;!]|$)))/iu
+  ) : null;
+  const daypart = (suffix?.[1] ?? suffix?.[2] ?? prefix?.[1] ?? "").toLowerCase();
+  const afternoon = /^(?:afternoon|evening|pasdite|mbr[ëe]mje)/iu.test(daypart);
+  const morning = /^(?:morning|m[ëe]ngjes)/iu.test(daypart);
+  if (suffix && timing) {
+    const atEnd = timing.index + timing[0].length;
+    title = title.slice(0, atEnd) + " " + title.slice(atEnd + suffix[0].length);
+  }
+  if (prefix && timing) title = title.slice(0, prefix.index) + " " + title.slice(timing.index);
   for (const part of [timing, by, minutesMatch, until]) if (part) title = title.replace(part[0], " ");
   title = title.replace(/^(?:(?:today|sot|first|to|also|so|and|in the morning|in the afternoon|in the evening)\s+|(?:i\s+(?:(?:need|have|want)\s+to|will|am going to)|i['’]ll|duhet(?:\s+t[ëe])?|do t[ëe]|dua me|du me|kam me)\s+)+/iu, "")
     .replace(/\b(?:today|sot|in the morning|in the afternoon|in the evening|t[ëe] m[ëe]ngjesit|pasdite|n[ëe] mbr[ëe]mje)\s*$/iu, "")
@@ -159,8 +182,10 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   const prior = after ? minuteOf(after) : NaN;
   let start = timing ? readClock(timing[1]) : until ? prior : NaN;
   let end = timing?.[2] ? readClock(timing[2]) : until ? readClock(until[1]) : NaN;
+  const twentyFour = (raw: string) => /^(?:0\d|1[3-9]|2[0-3]):/.test(raw);
+  const literal = (raw: string) => /[ap]m/i.test(raw) || twentyFour(raw);
   const shorthand = (raw: string | undefined) => !!raw && !/[:ap]/i.test(raw);
-  if (timing?.[2] && shorthand(timing[1]) && shorthand(timing[2]) && !/\b(?:morning|afternoon|evening|pasdite)\b/iu.test(quote)) {
+  if (timing?.[2] && shorthand(timing[1]) && shorthand(timing[2]) && !daypart) {
     const choices = [start, start + 720].flatMap((s) => [end, end + 720].map((e) => [s, e] as const))
       .filter(([s, e]) => s >= (Number.isFinite(prior) ? prior : 0) && e > s && e <= 1439 && e - s <= 480);
     if (choices.length === 1) [start, end] = choices[0];
@@ -168,27 +193,30 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
     else if (choices.length > 1) [start, end] = [NaN, NaN];
   }
   if (until && shorthand(until[1]) && Number.isFinite(prior) && end <= prior && end + 720 > prior) end += 720;
-  if (timing?.[2] && /p\.?m/i.test(timing[2]) && !/[ap]\.?m/i.test(timing[1]) && start < 720 && start + 720 < end && (end - start > 480 || start < prior)) start += 720;
-  if (timing?.[2] && /p\.?m/i.test(timing[1]) && !/[ap]\.?m/i.test(timing[2]) && end < 720) end += 720;
+  if (timing?.[2] && /p\.?m/i.test(timing[2]) && !literal(timing[1]) && start < 720 && start + 720 < end && (end - start > 480 || start < prior)) start += 720;
+  if (timing?.[2] && /p\.?m/i.test(timing[1]) && !literal(timing[2]) && end < 720) end += 720;
   const midnight = !!timing?.[2] && (/^12(?::00)?\s*am$/i.test(timing[2]) || /^00:00$/.test(timing[2]) && start >= 720);
   if (midnight) end = 1440;
-  const unmarkedMidnightStart = midnight && !/[ap]\.?m/i.test(timing![1]) && start < 720;
+  const unmarkedMidnightStart = midnight && !literal(timing![1]) && start < 720;
   if (unmarkedMidnightStart && Number.isFinite(prior) && prior >= 720 && start + 720 >= prior) start += 720;
-  const exactMidnight = midnight && (/[ap]m/i.test(timing![1]) || readClock(timing![1]) >= 720);
+  const exactMidnight = midnight && (literal(timing![1]) || readClock(timing![1]) >= 720);
   const ambiguousMidnightStart = unmarkedMidnightStart && start < 720;
-  const ambiguous = timing && !/[:ap]/i.test(timing[1]) && !timing[2] && start >= 60 && start <= 720 && !/\b(?:morning|afternoon|evening|m[ëe]ngjes|pasdite|mbr[ëe]mje)\b/iu.test(quote);
+  const ambiguous = timing && !/[:ap]/i.test(timing[1]) && !timing[2] && start >= 60 && start <= 720 && !daypart;
   if (until && !/[ap]\.?m/i.test(until[1]) && Number.isFinite(prior) && end <= prior && end + 720 > prior) end += 720;
-  const adjusted = Number.isFinite(start) && start < 720 && !/[ap]m/i.test(timing?.[1] ?? "") && /\b(?:afternoon|evening|pasdite|mbr[ëe]mje)\b/iu.test(quote) ? start + 720 : start;
+  const conflictingDaypart = !!timing && ((afternoon && literal(timing[1]) && start < 720) || (morning && literal(timing[1]) && start >= 720));
+  const ambiguousWordTime = !!(timing || until) && wordClock.unmarked && !daypart && !/[ap]m/i.test(timing?.[0] ?? until?.[0] ?? "");
+  const needsClarification = ambiguous || ambiguousMidnightStart || conflictingDaypart || ambiguousWordTime;
+  const adjusted = Number.isFinite(start) && start < 720 && !literal(timing?.[1] ?? "") && afternoon ? start + 720 : start;
   const explicit = minutesMatch ? (quantities[dayItemKey(minutesMatch[1])] ?? Number(minutesMatch[1].replace(",", "."))) * (/^(?:h|or)/i.test(minutesMatch[2]) ? 60 : 1) : NaN;
   const guess = kind === "routine" ? /^(wake|zgjoh|bus|autobus|catch)/iu.test(title) ? 15 : 45
     : intent?.minutes ?? (/^(study|learn|work|build|prepare|finish|fix|deploy|studio|m[ëe]so|puno|p[ëe]rgatit|p[ëe]rfundo)/iu.test(title) ? 60 : /^journal\b/i.test(title) ? 15 : 30);
   // Adjust both ends of a phrase with a daypart, but never change an explicit AM/PM clock.
-  if (timing?.[2] && adjusted !== start && end < 720 && !/[ap]m/i.test(timing[2])) end += 720;
-  const fixedEnd = timing?.[2] && end > adjusted && end <= 1440 && (!midnight || exactMidnight) ? end : undefined;
+  if (timing?.[2] && afternoon && end < 720 && !literal(timing[2])) end += 720;
+  const fixedEnd = !needsClarification && timing?.[2] && end > adjusted && end <= 1440 && (!midnight || exactMidnight) ? end : undefined;
   const span = fixedEnd !== undefined ? fixedEnd - adjusted : Number.isFinite(end) && end > start ? end - start : Number.isFinite(explicit) && explicit > 0 ? explicit : guess;
   const d = by ? readClock(by[1]) : NaN;
-  return { title, quote, kind, minutes: fixedEnd === undefined ? Math.max(5, Math.min(480, Math.round(span))) : span,
-    ...(Number.isFinite(adjusted) && !ambiguous && !ambiguousMidnightStart && (!(timing?.[2] || until) || end > start) ? { start: toHHMM(adjusted) } : {}),
+  return { title, quote: sourceQuote, kind, minutes: fixedEnd === undefined ? Math.max(5, Math.min(480, Math.round(span))) : span,
+    ...(Number.isFinite(adjusted) && !needsClarification && (!(timing?.[2] || until) || end > adjusted) ? { start: toHHMM(adjusted) } : {}),
     ...(fixedEnd !== undefined ? { exactEnd: toHHMM(fixedEnd % 1440) } : {}),
     ...(Number.isFinite(d) ? { deadline: toHHMM(d) } : {}),
     ...(kind === "task" ? { priority: /\b(?:urgent|(?:top|high) priority|most important|must finish|exam|test|provim|urgjente)\b/i.test(body) || Number.isFinite(d) ? 3 : /\blow priority\b/i.test(body) ? 1 : intent?.priority ?? 2 } : {}),
@@ -197,7 +225,7 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
     ...(quote.startsWith("~") || title === "Lunch with friends" ? { sequence: true } : {}),
     ...(title === "Lunch with friends" ? { movableRoutine: true } : {}),
     ...(!Number.isFinite(end) && !Number.isFinite(explicit) ? { guessed: true } : {}),
-    ...(ambiguous || ambiguousMidnightStart || (timing?.[2] && (!Number.isFinite(start) || !(end > start))) || (until && !(end > start)) ? { uncertain: true } : {}) };
+    ...(needsClarification || (timing?.[2] && (!Number.isFinite(adjusted) || !(end > adjusted))) || (until && !(end > adjusted)) ? { uncertain: true } : {}) };
 }
 
 // Dictation often repeats a time range after a false start. Keep the task's subject and use the

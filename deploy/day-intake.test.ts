@@ -313,3 +313,35 @@ test("review can resolve a conflicted interval and mirror an exact midnight end"
     assert.deepEqual([(await saved.json()).blocks,writes.at(-1)?.end.dateTime], [2, "2026-12-11T00:00:00"]);
   } finally { eventsOverride = undefined; }
 });
+
+test("context cannot move a stated interval; negated actions and ambiguous word clocks never book", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T04:00:00Z") });
+  eventsOverride = [];
+  t.after(() => { eventsOverride = undefined; });
+  const original = writes.length;
+  const draft = await (await request({ note: [
+    "From 09:35 to 10:20 prepare the proposal because the client reviews it in the evening",
+    "From 10:25 to 11:10 evening briefing",
+    "Prej orës 14.05 deri në orën 15.42 mos dërgo emailin",
+    "From 14:00 to 15:00 I will not attend class",
+    "From two thirty to three forty five prepare the outline",
+  ].join("; ") })).json();
+  assert.deepEqual(draft.blocks.map(({ start, end }: {start:string;end:string}) => [start, end]), [["09:35", "10:20"], ["10:25", "11:10"]]);
+  assert.equal(draft.items.length, 3);
+  assert.equal(draft.unresolved.length, 2);
+  const uncertain = draft.review.find((r: { title:string }) => r.title === "prepare the outline");
+  assert.deepEqual([uncertain.include, uncertain.start, uncertain.end], [false, "", ""]);
+  assert.match(draft.items[uncertain.index].quote, /two thirty/);
+  assert.equal(writes.length, original);
+});
+
+test("an attached daypart disambiguates shorthand without rewriting explicit clocks", () => {
+  for (const [phrase, start, end] of [
+    ["From 3 to 5 in the afternoon, study algorithms", "15:00", "17:00"],
+    ["From 09:35 to 10:20pm prepare the presentation", "09:35", "22:20"],
+  ]) {
+    const item = localDayItem(phrase);
+    assert.deepEqual([item?.start, item?.exactEnd], [start,end]);
+  }
+  assert.equal(localDayItem("From 09:35 to 10:20 in the evening, prepare the proposal")?.uncertain, true);
+});
