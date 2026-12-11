@@ -65,6 +65,7 @@ function record(day: string, step: Step, log: StepLog | ((prev: StepLog | undefi
 export const markStep = (day: string, step: Step, log: StepLog) => record(day, step, log);
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const endMin = (b: Pick<PlanBlock, "start" | "end">) => b.end <= b.start ? 1440 + toMin(b.end) : toMin(b.end);
 const asPlanBlock = (b: StoredBlock): PlanBlock => ({ blockId: b.id, start: b.start, end: b.end, title: b.title, kind: b.kind, taskId: b.taskId, goalId: b.goalId });
 
 // The calendar blocks still ahead, from the saved plan.
@@ -72,7 +73,7 @@ export async function syncCalendar(day: string): Promise<string | undefined> {
   if (!calendarConnected()) return;
   const now = toMin(clockNow());
   try {
-    await replacePlan(day, activeBlocks(readPlan(day)).filter((b) => toMin(b.end) > now).map(asPlanBlock));
+    await replacePlan(day, activeBlocks(readPlan(day)).filter((b) => endMin(b) > now).map(asPlanBlock));
   } catch (e) {
     return `Calendar: ${e instanceof Error ? e.message : e}`;
   }
@@ -103,7 +104,7 @@ async function apply(day: string, guard: (current: DayPlan | null) => PlanBlock[
 
 // What a re-plan must not move: his pinned blocks, what's done or running, and history (anything over
 // that isn't a plain unstarted plan — those drop out as missed, the rest of the day is planned again).
-const fixedBlock = (now: string) => (b: StoredBlock) => !!b.pinned || !!b.startedAt || b.status === "done" || b.status === "running" || (b.status !== "planned" && b.end <= now);
+const fixedBlock = (now: string) => (b: StoredBlock) => !!b.pinned || !!b.startedAt || b.status === "done" || b.status === "running" || (b.start <= now && endMin(b) > toMin(now)) || (b.status !== "planned" && endMin(b) <= toMin(now));
 
 type BeginCommit = () => boolean;
 type Fit = { blocks: number; summary: string; model: string; error?: string; calendarError?: string; kept: number; reason?: PlanReason; left?: number };
@@ -139,7 +140,7 @@ async function refit(day: string, note: string, label: string, snapshot: Step | 
         const stay = activeBlocks(current)
           .filter((b) => !ids.has(b.id) && (fixed(b) || b.updatedAt! > at))
           .map(asPlanBlock);
-        const clash = (x: PlanBlock) => stay.some((s) => toMin(x.start) < toMin(s.end) && toMin(x.end) > toMin(s.start));
+        const clash = (x: PlanBlock) => stay.some((s) => toMin(x.start) < endMin(s) && endMin(x) > toMin(s.start));
         return [...stay, ...plan.blocks.filter((b) => keep.some((k) => k.blockId === b.blockId) || !clash(b))].sort((a, z) => a.start.localeCompare(z.start));
       },
       summary,

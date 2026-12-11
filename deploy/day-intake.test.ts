@@ -251,3 +251,65 @@ test("long phone dictation makes exam-ready tasks and mirrors only blocks that f
     assert.equal(writes.length - before, draft.blocks.length);
   } finally { eventsOverride = undefined; }
 });
+
+test("spoken intervals keep both exact times and concise bilingual action titles", async () => {
+  const { readDayNarrative } = await import("../lib/day-intake");
+  const parsed = readDayNarrative(
+    "From nine thirty AM to eleven fifteen AM prepare the proposal because I want it ready for the client. " +
+    "Prej orës 14.05 deri në orën 15.42 përgatit projektin e databazave. " +
+    "From 16:13 to 17:02 study algorithms from 17:19 to 18:06 attend class. " +
+    "From 20:00 to 21:30 end of the day; from 21:30 to 22:00 finish; at 22:15 Journal"
+  );
+  assert.deepEqual(parsed.items.map((i) => [i.title, i.start, i.exactEnd]), [
+    ["prepare the proposal", "09:30", "11:15"], ["përgatit projektin e databazave", "14:05", "15:42"],
+    ["study algorithms", "16:13", "17:02"], ["attend class", "17:19", "18:06"], ["Journal", "22:15", undefined],
+  ]);
+  assert.match(parsed.items[0].quote, /client/);
+  assert.equal(parsed.unresolved.length, 2);
+  const long = readDayNarrative("From 04:00 to 15:00 build prototype").items;
+  assert.deepEqual(scheduleDayItems(long, { now: 0, workStart: 480, workEnd: 1380, busy: [] }).blocks, [{ index: 0, start: "04:00", end: "15:00" }]);
+});
+
+test("review edits control each Google event, reject overlaps before any writes, and allow omitting a block", async (t) => {
+  const date = "2026-12-09";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T05:00:00Z") });
+  eventsOverride = [{ id: "real-meeting", summary: "Existing meeting",
+    start: { dateTime: date + "T14:00:00+01:00" }, end: { dateTime: date + "T15:00:00+01:00" } }];
+  try {
+    const draft = await (await request({ note: "From 13:15 to 13:56 revise graph algorithms; from 15:15 to 16:30 write the specification; from 23:13 to midnight Journal" })).json();
+    assert.deepEqual(draft.review.slice(0, 2).map((r: {start:string;end:string}) => [r.start, r.end]), [["13:15","13:56"],["15:15","16:30"]]);
+    const before = writes.length;
+    assert.equal((await request({ draftId: draft.draftId, reviews: [{...draft.review[0], end:"14:30"}] })).status, 409);
+    assert.equal((await request({ draftId: draft.draftId, reviews: [{...draft.review[0], id:"p999"}] })).status, 409);
+    assert.equal(writes.length, before);
+    assert.equal(listTodos().filter((x) => x.day === date).length, 0);
+    const edited = {...draft.review[0], title:"Graph algorithms exam prep", start:"13:09", end:"13:47"};
+    const saved = await request({ draftId: draft.draftId, reviews: [edited] });
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).blocks, 1);
+    assert.equal(writes.length - before, 1);
+    assert.equal(writes.at(-1)?.summary, edited.title);
+    assert.equal(writes.at(-1)?.start.dateTime, date + "T13:09:00");
+    assert.equal(writes.at(-1)?.end.dateTime, date + "T13:47:00");
+    assert.ok(readPlan(date)?.blocks.find((b) => b.title === edited.title)?.pinned);
+    assert.equal((await request({ draftId: draft.draftId, reviews: [edited] })).status, 200);
+    assert.equal(writes.length - before, 1);
+  } finally { eventsOverride = undefined; }
+});
+
+test("review can resolve a conflicted interval and mirror an exact midnight end", async (t) => {
+  const date = "2026-12-10";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T11:00:39Z") });
+  eventsOverride = [{ id: "started-lunch", summary: "Lunch",
+    start: { dateTime: date + "T12:00:00+01:00" }, end: { dateTime: date + "T12:30:00+01:00" } }];
+  try {
+    const draft = await (await request({ note: "Lunch from 12:15 to 12:45; From 11:13pm to 12am Journal" })).json();
+    const lunch = draft.review.find((r: {title:string}) => r.title === "Lunch");
+    const journal = draft.review.find((r: {title:string}) => r.title === "Journal");
+    assert.deepEqual([lunch.include,lunch.start,lunch.end], [false,"12:15","12:45"]);
+    assert.deepEqual([journal.start,journal.end], ["23:13","00:00"]);
+    const saved = await request({draftId:draft.draftId,reviews:[{...lunch,start:"12:30",end:"13:00"},journal]});
+    assert.equal(saved.status, 200);
+    assert.deepEqual([(await saved.json()).blocks,writes.at(-1)?.end.dateTime], [2, "2026-12-11T00:00:00"]);
+  } finally { eventsOverride = undefined; }
+});

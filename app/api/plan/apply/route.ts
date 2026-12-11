@@ -3,7 +3,7 @@ import { agenda, calendarConnected, calendarReadable, dayString, replacePlan, ty
 import { guarded } from "@/lib/guard";
 import { activeBlocks, blockId, savePlanIf } from "@/lib/plan-store";
 import { freeSlots, writePlanNote } from "@/lib/planner";
-import { MAX_PLAN_BLOCKS, minuteOf, planRevision, protectedPlanBlocks, taskDeadline, timesOf } from "@/lib/planner-schedule";
+import { freePlanningSlots, MAX_PLAN_BLOCKS, minuteOf, planRevision, protectedPlanBlocks, taskDeadline, timesOf } from "@/lib/planner-schedule";
 import { userTz } from "@/lib/tenant";
 import { listTodos } from "@/lib/todos";
 
@@ -17,14 +17,15 @@ function readBlocks(raw: unknown, day: string): PlanBlock[] | undefined {
   const blocks: PlanBlock[] = [];
   for (const x of raw) {
     if (!x || typeof x.start !== "string" || !hhmm.test(x.start) || typeof x.end !== "string" || !hhmm.test(x.end)
-      || x.end <= x.start || minuteOf(x.end) - minuteOf(x.start) < 15 || minuteOf(x.start) % 15 || minuteOf(x.end) % 15
+      || x.end <= x.start || (!x.pinned && (minuteOf(x.end) - minuteOf(x.start) < 15 || minuteOf(x.start) % 15 || minuteOf(x.end) % 15))
+      || (x.pinned !== undefined && typeof x.pinned !== "boolean")
       || typeof x.title !== "string" || !x.title.trim() || x.title.trim().length > 200 || !kinds.includes(x.kind)
       || (x.taskId !== undefined && (typeof x.taskId !== "string" || !x.taskId || x.taskId.length > 100))
       || (x.goalId !== undefined && (typeof x.goalId !== "string" || !x.goalId || x.goalId.length > 100))
       || (x.kind === "task" && !x.taskId) || ((x.kind === "break" || x.kind === "routine") && x.taskId)) return;
     const title = x.title.trim();
     // IDs are derived server-side. A client-supplied ID must not overwrite a protected old session.
-    blocks.push({ blockId: blockId(day, x.start, title), start: x.start, end: x.end, title, kind: x.kind, taskId: x.taskId, goalId: x.goalId });
+    blocks.push({ blockId: blockId(day, x.start, title), start: x.start, end: x.end, title, kind: x.kind, taskId: x.taskId, goalId: x.goalId, ...(x.pinned ? { pinned: true } : {}) });
   }
   return blocks.sort((a, b) => a.start.localeCompare(b.start));
 }
@@ -57,12 +58,14 @@ async function POST_(request: Request) {
       const now = new Date();
       if (dayString(calendar.tz, now) !== day || planRevision(current) !== b.baseRevision) return null;
       const protect = protectedPlanBlocks(current, now, calendar.tz);
-      const slots = freeSlots(calendar, now, protect.map((block) => { const t = timesOf(block); return { s: t.start, e: t.end }; }));
+      const occupation = protect.map(timesOf);
+      const slots = freeSlots(calendar, now, occupation.map(({start,end}) => ({ s: start, e: end })));
+      const exactSlots = blocks.some((block) => block.pinned) ? freePlanningSlots(calendar, now, occupation, "00:00", "23:59", true) : slots;
       const tasks = new Map(listTodos().map((t) => [t.id, t]));
       const protectedIds = new Set(protect.map((t) => t.blockId));
       for (const block of blocks) {
         const { start, end } = timesOf(block);
-        if (protectedIds.has(block.blockId) || !slots.some((slot) => start >= slot.start && end <= slot.end)) return null;
+        if (protectedIds.has(block.blockId) || !(block.pinned ? exactSlots : slots).some((slot) => start >= slot.start && end <= slot.end)) return null;
         if (block.taskId) {
           const task = tasks.get(block.taskId);
           if (!task || task.done || (task.day !== day && task.due?.slice(0, 10) !== day) || end > taskDeadline(task, day)) return null;

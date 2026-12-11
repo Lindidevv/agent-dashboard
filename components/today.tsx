@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils";
 import { Panel } from "./kit";
 import { ReplyBar } from "./reply-bar";
 import { useDictation } from "./transcribe-audio";
-import type { DayItem, DayPlacement } from "@/lib/day-intake";
+import type { DayItem, DayPlacement, DayReview } from "@/lib/day-intake";
 
-type Intake = { draftId: string; day: string; items: DayItem[]; blocks: DayPlacement[]; tentative: DayPlacement[]; clarifications: string[]; calendarIssue?: string; left: Record<number, string>; related: (string | null)[]; unresolved: string[]; calendarVerified: boolean; calendarConnected: boolean };
+type ReviewRow = DayReview & { include: boolean };
+type Intake = { review: ReviewRow[]; draftId: string; day: string; items: DayItem[]; blocks: DayPlacement[]; tentative: DayPlacement[]; clarifications: string[]; calendarIssue?: string; left: Record<number, string>; related: (string | null)[]; unresolved: string[]; calendarVerified: boolean; calendarConnected: boolean };
 type IntakeReceipt = { tasks: number; newTasks: number; blocks: number; calendar: "synced" | "pending" | "not-connected" | "not-needed" };
 
 
@@ -43,6 +44,7 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
   const [busy, setBusy] = useState<"" | "plan" | "apply">("");
   const [msg, setMsg] = useState("");
   const [intake, setIntake] = useState<Intake | null>(null);
+  const [review, setReview] = useState<ReviewRow[]>([]);
   const [receipt, setReceipt] = useState<IntakeReceipt | null>(null);
   const [received, setReceived] = useState(false);
   const card = useRef<HTMLDivElement>(null);
@@ -80,7 +82,9 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
     try {
       setReceipt(null);
       if (note.trim()) {
-        setIntake(await post<Intake>("/api/plan/intake", { note }));
+        const next = await post<Intake>("/api/plan/intake", { note });
+        setIntake(next);
+        setReview(next.review);
         setPlan(null);
       } else {
         setPlan(await post<Plan>("/api/plan", { note }));
@@ -101,6 +105,12 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
     try {
       const next = await post<Intake>("/api/plan/intake", { draftId: intake.draftId, retryCalendar: true });
       setIntake(next);
+      setReview(next.review.map((row) => {
+        const old = intake.review.find((r) => r.index === row.index && r.start === row.start && r.end === row.end);
+        const edited = old && review.find((r) => r.id === old.id);
+        return edited && (edited.title !== old.title || edited.start !== old.start || edited.end !== old.end || edited.include !== old.include)
+          ? { ...edited, id: row.id } : row;
+      }));
       setReceipt(null);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -116,14 +126,14 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
     setBusy("apply");
     setMsg("");
     try {
-      const r = await post<IntakeReceipt>("/api/plan/intake", { draftId: intake.draftId });
+      const r = await post<IntakeReceipt>("/api/plan/intake", { draftId: intake.draftId, reviews: review.filter((r) => r.include) });
       setReceipt(r);
       const local = `${r.tasks} task${r.tasks === 1 ? "" : "s"} on Today (${r.newTasks} new), ${r.blocks} time block${r.blocks === 1 ? "" : "s"} saved.`;
       const notFullyPlaced = Object.values(intake.left).filter((reason) => !reason.startsWith("Already")).length;
-      const review = notFullyPlaced ? ` ${notFullyPlaced} item${notFullyPlaced === 1 ? "" : "s"} could not be fully scheduled. See why above.` : "";
+      const placementNotice = notFullyPlaced ? ` ${notFullyPlaced} item${notFullyPlaced === 1 ? "" : "s"} could not be fully scheduled. See why above.` : "";
       setMsg(local + (r.calendar === "synced" ? " Google Calendar synced."
         : r.calendar === "pending" ? " Google Calendar didn't sync yet. Your work is saved here."
-        : r.calendar === "not-connected" ? " Connect Google Calendar to mirror these blocks." : "") + review);
+        : r.calendar === "not-connected" ? " Connect Google Calendar to mirror these blocks." : "") + placementNotice);
       router.refresh();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -132,6 +142,15 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       setBusy("");
     }
   }
+
+  const updateReview = (id: string, patch: Partial<Pick<ReviewRow, "title" | "start" | "end" | "include">>) =>
+    setReview((rows) => rows.map((r) => r.id === id ? { ...r, ...patch } : r));
+  const selected = review.filter((r) => r.include);
+  const incomplete = selected.some((r) => !r.title.trim() || !r.start || !r.end ||
+    (r.end === "00:00" ? r.start === "00:00" : r.start >= r.end));
+
+  const editPlanBlock = (index: number, patch: Partial<Pick<PlanBlock, "start" | "end" | "title">>) =>
+    setPlan((current) => current && { ...current, blocks: current.blocks.map((b, i) => i === index ? { ...b, ...patch, pinned: true } : b) });
 
   // Arriving from the assistant's "Re-plan" (?replan=…): start planning straight away.
   const auto = useRef(initialNote !== undefined);
@@ -185,20 +204,42 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
       {intake ? (
         <div className="mt-3 space-y-3">
           <p className="text-sm text-muted">{receipt ? "Saved plan" : "Review your tasks and time blocks"} · {intake.day}</p>
+          {!receipt && <p className="text-xs text-muted">Check the title and both times for each block. Nothing goes to Google Calendar until you save.</p>}
           {!intake.calendarVerified && <p className="text-sm text-warn">{intake.calendarIssue ?? "Calendar availability couldn’t be verified."} Proposed times below are not booked.</p>}
           {intake.clarifications?.map((message) => <p key={message} className="text-sm text-warn">{message}</p>)}
           {intake.items.map((item, i) => <div key={i} className="rounded-[12px] bg-white/[0.04] px-3 py-2">
             <p className="text-[15px]">{item.title}</p>
             <p className="text-xs text-muted">{item.kind === "task" ? intake.related[i] ? "Existing task" : "New task" : "Calendar block"} · {item.minutes} min{item.guessed ? " (estimate)" : ""}{item.deadline ? ` · due ${item.deadline}` : ""}{item.priority ? ` · ${["", "Low", "Medium", "High"][item.priority]} priority` : ""}</p>
             {item.notes && <p className="text-xs text-muted">{item.notes}</p>}
-            {intake.blocks.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-hud">{b.start}–{b.end}{item.windowEnd ? " · fits requested window" : item.start ? " · fixed time" : ""}</p>)}
-            {intake.tentative?.filter((b) => b.index === i).map((b) => <p key={b.start} className="text-xs text-muted">{b.start}–{b.end} · suggested only</p>)}
+            {item.quote && <details className="mt-1 text-xs text-muted"><summary>What you said</summary><p className="mt-1 whitespace-pre-wrap break-words">{item.quote.replace(/^~ /, "")}</p></details>}
+            {review.filter((r) => r.index === i).map((r, n) => (
+              <fieldset key={r.id} disabled={!!busy || !!receipt} className="mt-2 space-y-1.5 rounded-[10px] border border-line p-2">
+                <legend className="px-1 text-xs text-muted">{item.exactEnd ? "Spoken interval" : item.uncertain ? "Time needs review" : item.start && !item.windowEnd ? "Spoken start" : "Suggested interval"}{n ? ` ${n + 1}` : ""}</legend>
+                <label className="flex min-h-8 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={r.include} onChange={(e) => updateReview(r.id, { include: e.target.checked })} />
+                  Include this time block
+                </label>
+                <label className="block text-xs text-muted">Calendar title
+                  <input type="text" maxLength={110} value={r.title} onChange={(e) => updateReview(r.id, { title: e.target.value })} className={`${field} mt-1 w-full`} />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="min-w-0 text-xs text-muted">Start
+                    <input type="time" step={60} value={r.start} onChange={(e) => updateReview(r.id, { start: e.target.value })} className={`${field} mt-1 w-full min-w-0`} />
+                  </label>
+                  <label className="min-w-0 text-xs text-muted">End
+                    <input type="time" step={60} value={r.end} onChange={(e) => updateReview(r.id, { end: e.target.value })} className={`${field} mt-1 w-full min-w-0`} />
+                  </label>
+                </div>
+                {r.end === "00:00" && <p className="text-xs text-muted">Ends at midnight, at the start of the next day.</p>}
+              </fieldset>
+            ))}
             {intake.left[i] && <p className="text-xs text-warn">{intake.left[i]}</p>}
           </div>)}
           {!!intake.unresolved.length && <details className="text-sm text-muted" open={!intake.items.length}><summary>Not added from your note ({intake.unresolved.length})</summary><ul className="list-disc pl-5">{intake.unresolved.map((q, i) => <li key={i}>{q}</li>)}</ul></details>}
+          {!receipt && incomplete && <p role="status" className="text-xs text-warn">Give each included block a title and an end after its start.</p>}
           <div className="flex flex-wrap gap-2">
             {!intake.calendarVerified && <button onClick={recheckCalendar} disabled={!!busy} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{busy === "plan" ? "Checking…" : "Retry calendar check"}</button>}
-            {!receipt && <button onClick={applyIntake} disabled={!!busy || !intake.blocks.length && !intake.items.some((i) => i.kind === "task")} className="h-11 rounded-[12px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-40">{busy ? "Saving…" : intake.blocks.length ? "Save tasks and plan" : "Save tasks only"}</button>}
+            {!receipt && <button onClick={applyIntake} disabled={!!busy || incomplete || !intake.calendarVerified && !!selected.length || !selected.length && !intake.items.some((i) => i.kind === "task" && !i.uncertain)} className="h-11 rounded-[12px] bg-text px-4 text-sm font-medium text-bg disabled:opacity-40">{busy ? "Saving…" : selected.length ? intake.calendarConnected ? "Save to Today and Google Calendar" : "Save to Today" : "Save tasks only"}</button>}
             {receipt && ["pending", "not-connected"].includes(receipt.calendar) && <button onClick={applyIntake} disabled={!!busy} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{busy ? "Syncing…" : "Retry Google Calendar sync"}</button>}
             <button disabled={!!busy} onClick={() => { setIntake(null); setReceipt(null); if (receipt && intake.calendarVerified && !intake.unresolved.length) { setNote(""); setReceived(false); } }} className="h-11 rounded-[12px] border border-line-hi px-4 text-sm">{receipt ? "Back to planner" : "Edit note"}</button>
           </div>
@@ -239,18 +280,21 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
           ) : (
             <ol className="mt-4 flex flex-col gap-1.5">
               {plan.blocks.map((b, i) => (
-                <li key={`${b.start}-${i}`} className="flex items-center gap-3 rounded-[12px] bg-white/[0.03] py-2 pr-1 pl-3">
-                  <span className={cn("h-8 w-[3px] shrink-0 rounded-full", KIND_STYLE[b.kind].bar)} aria-hidden />
-                  <span className="tnum w-[92px] shrink-0 font-mono text-[12px] text-muted">
-                    {b.start}–{b.end}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px]">{b.title}</span>
-                    <span className={cn("text-[11px]", KIND_STYLE[b.kind].text)}>
-                      {KIND_STYLE[b.kind].label}
-                      {b.taskId && " · a task from your list"}
-                    </span>
-                  </span>
+                <li key={i} className="flex items-start gap-3 rounded-[12px] bg-white/[0.03] p-2">
+                  <span className={cn("mt-1 h-8 w-[3px] shrink-0 rounded-full", KIND_STYLE[b.kind].bar)} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className={cn("text-xs", KIND_STYLE[b.kind].text)}>{KIND_STYLE[b.kind].label}{b.taskId && " · a task from your list"}</p>
+                    <label className="mt-1 block text-xs text-muted">Calendar title
+                      <input type="text" maxLength={110} value={b.title} disabled={!!busy} className={`${field} mt-1 w-full`}
+                        onChange={(e) => editPlanBlock(i, { title: e.target.value })} />
+                    </label>
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                      {(["start", "end"] as const).map((key) => <label key={key} className="min-w-0 text-xs text-muted">{key === "start" ? "Start" : "End"}
+                        <input type="time" step={60} value={b[key]} disabled={!!busy} className={`${field} mt-1 w-full min-w-0`}
+                          onChange={(e) => editPlanBlock(i, { [key]: e.target.value })} />
+                      </label>)}
+                    </div>
+                  </div>
                   <button
                     onClick={() => setPlan({ ...plan, blocks: plan.blocks.filter((_, j) => j !== i) })}
                     aria-label={`Remove ${b.title}`}
@@ -265,7 +309,7 @@ export function PlanDay({ canWrite, planned, initialNote }: { canWrite: boolean;
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               onClick={apply}
-              disabled={!!busy || !plan.blocks.length}
+              disabled={!!busy || !plan.blocks.length || plan.blocks.some((b) => !b.title.trim() || !b.start || !b.end || b.start >= b.end)}
               className="flex items-center gap-2 h-10 rounded-[12px] bg-text px-5 text-sm font-medium text-bg disabled:opacity-40"
             >
               {busy === "apply" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />} {canWrite ? "Put on my calendar" : "Keep this plan"}
