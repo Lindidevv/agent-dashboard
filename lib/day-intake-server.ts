@@ -1,5 +1,5 @@
 import { agenda, calendarConnected, calendarReadable, dayString, type CalEvent } from "./calendar";
-import { DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, scheduleDayItems, type DayItem } from "./day-intake";
+import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
 import { groqJSON } from "./groq";
 import { solJSON } from "./sol";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
@@ -25,10 +25,12 @@ export async function extractDayItems(note: string, day: string) {
       const quote = unresolved[x.index];
       // Never allow a model to override explicit clocks, date intent or negation.
       if (!quote || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
-      const title = x.title.trim().slice(0, 200);
+      const title = x.title.trim().replace(/\s+/g, " ");
       const source = dayItemKey(quote);
       // Retain the writer's own language, and require the proposed title to come from their words.
-      if (!title || !dayItemKey(title) || !source.includes(dayItemKey(title))) continue;
+      if (title.length > 110 || title.split(" ").length > 16 || !actionableDayTitle(title)
+        || !(` ${source} `).includes(` ${dayItemKey(title)} `)
+        || /\b(?:from|at|by|until|till|prej|nga|deri)\s+\d/i.test(quote)) continue;
       items.push({ kind: "task", title, quote, minutes: Math.max(5, Math.min(240, Math.round(Number(x.minutes) || 30))) });
       read.add(x.index);
     }
@@ -66,15 +68,73 @@ export async function dayCalendar(): Promise<CalendarContext> {
   return { tz, today, events: [], readable, connected, verified: !readable };
 }
 const localTime = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
-const clockOn = (value: string, day: string, tz: string) => {
+const clockOn = (value: string, day: string, tz: string, roundEnd = false) => {
   const d = new Date(value), key = dayString(tz, d);
-  return key < day ? 0 : key > day ? 1440 : minuteOf(localTime(d, tz));
+  return key < day ? 0 : key > day ? 1440 : minuteOf(localTime(d, tz)) + (roundEnd && (d.getUTCSeconds() || d.getUTCMilliseconds()) ? 1 : 0);
 };
+
+const busyEvents = (cal: CalendarContext) => cal.events.filter((e) => !e.allDay && !e.planned && eventOnDay(e, cal.today, cal.tz));
+const busyWindows = (cal: CalendarContext, current: DayPlan | null, now: Date) => [
+  ...activeBlocks(current).map((b) => ({ start: minuteOf(b.start), end: b.end > b.start ? minuteOf(b.end) : 1440 })),
+  ...cal.events.filter((e) => !e.allDay && eventOnDay(e, cal.today, cal.tz)
+    && (!e.planned || Date.parse(e.start) <= now.getTime() && Date.parse(e.end) > now.getTime()))
+    .map((e) => ({ start: clockOn(e.start, cal.today, cal.tz), end: clockOn(e.end, cal.today, cal.tz, true) })),
+];
+const linkedTask = (item: DayItem, todos: Todo[], day: string) => item.kind === "task"
+  ? todos.find((t) => !t.done && t.day === day && dayItemKey(t.title) === dayItemKey(item.title)) : undefined;
+function itemDeadline(item: DayItem, task: Todo | undefined, day: string) {
+  const due = task?.due;
+  return due?.startsWith(day + "T") && Number.isFinite(minuteOf(due.slice(11)))
+    ? [due.slice(11), item.deadline ?? "24:00"].sort()[0] : item.deadline;
+}
+
+type Placement = ReturnType<typeof buildDayIntake>;
+export function dayReviewRows(items: DayItem[], placement: Placement): (DayReview & { include: boolean })[] {
+  const proposed = placement.blocks.length ? placement.blocks : placement.tentative;
+  const rows = proposed.map((b, n) => ({ id: `p${n}`, index: b.index, title: items[b.index].title, start: b.start, end: b.end, include: !!placement.blocks.length }));
+  items.forEach((item, index) => {
+    if (proposed.some((b) => b.index === index) || placement.left[index]?.startsWith("Already")) return;
+    if (item.kind === "routine" || item.uncertain || item.start || item.guessed) {
+      rows.push({ id: `u${index}`, index, title: item.title, start: item.start ?? "", end: item.exactEnd ?? "", include: false });
+    }
+  });
+  return rows;
+}
+
+export function validateDayReview(raw: unknown, base: ReturnType<typeof dayReviewRows>, items: DayItem[],
+  cal: CalendarContext, current: DayPlan | null, todos: Todo[], now = new Date()): { blocks: DayPlacement[] } | { error: string } {
+  if (!Array.isArray(raw) || raw.length > 30) return { error: "Review up to 30 time blocks before saving." };
+  if (raw.length && !cal.verified) return { error: "Calendar availability could not be checked. No blocks were saved." };
+  const busy = busyWindows(cal, current, now);
+  const cutoff = minuteOf(localTime(now, cal.tz)) + 1;
+  const used = new Set<string>(), blocks: DayPlacement[] = [];
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  for (const row of raw) {
+    const original = row && base.find((b) => b.id === row.id);
+    if (!original || used.has(original.id)) return { error: "This block was not in the preview, or was included twice." };
+    used.add(original.id);
+    if (typeof row.title !== "string" || row.title.trim().length > 110 || !row.title.trim() || /[\r\n]/.test(row.title))
+      return { error: "Give each included block a short, single-line title." };
+    const title = row.title.trim().replace(/\s+/g, " ");
+    if (!clock.test(row.start) || !clock.test(row.end) || typeof row.start !== "string" || typeof row.end !== "string")
+      return { error: `Set both a start and an end for “${title}”.` };
+    const start = minuteOf(row.start), end = dayEndMinute(row.end);
+    if (end <= start || (row.start === "00:00" && row.end === "00:00")) return { error: `The end of “${title}” must be after its start.` };
+    if (start < cutoff) return { error: `“${title}” starts in the past. Change the time before saving.` };
+    if (busy.some((b) => start < b.end && end > b.start)) return { error: `“${title}” overlaps another block or calendar event. Change its time or leave it out.` };
+    const item = items[original.index], deadline = itemDeadline(item, linkedTask(item, todos, cal.today), cal.today);
+    if (deadline && end > minuteOf(deadline)) return { error: `“${title}” ends after the task's deadline.` };
+    busy.push({ start, end });
+    blocks.push({ index: original.index, title, start: row.start, end: row.end,
+      edited: !original.include || title !== original.title || row.start !== original.start || row.end !== original.end });
+  }
+  return { blocks: blocks.sort((a,b) => a.start.localeCompare(b.start)) };
+}
 
 export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: DayPlan | null, todos: Todo[], now = new Date()) {
   const active = activeBlocks(current);
-  const related = items.map((i) => i.kind === "task" ? todos.find((t) => !t.done && t.day === cal.today && dayItemKey(t.title) === dayItemKey(i.title)) : undefined);
-  const relevant = cal.events.filter((e) => !e.allDay && !e.planned && eventOnDay(e, cal.today, cal.tz));
+  const related = items.map((i) => linkedTask(i, todos, cal.today));
+  const relevant = busyEvents(cal);
   const appointmentKey = (title: string) => {
     const text = dayItemKey(title);
     return /\b(?:database lecture|sistemet e bazes se te dhenave ligjerate)\b/.test(text) ? "database-lecture" : text;
@@ -84,18 +144,15 @@ export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: 
     if (item.kind === "routine" && item.start && relevant.some((e) => appointmentKey(e.title) === appointmentKey(item.title)
       && clockOn(e.start, cal.today, cal.tz) === minuteOf(item.start) && clockOn(e.end, cal.today, cal.tz) === minuteOf(item.start) + item.minutes)) already.add(i);
     if (item.kind === "routine" && item.start && active.some((b) => dayItemKey(b.title) === dayItemKey(item.title)
-      && b.start === item.start && minuteOf(b.end) === minuteOf(item.start) + item.minutes)) already.add(i);
-    const due = related[i]?.due;
-    const deadline = due?.startsWith(cal.today + "T") && Number.isFinite(minuteOf(due.slice(11)))
-      ? [due.slice(11), item.deadline ?? "24:00"].sort()[0] : item.deadline;
-    return { ...item, deadline, already: already.has(i) };
+      && b.start === item.start && dayEndMinute(b.end) === minuteOf(item.start) + item.minutes)) already.add(i);
+    return { ...item, deadline: itemDeadline(item, related[i], cal.today), already: already.has(i) };
   });
   const scheduled = scheduleDayItems(schedulingItems, {
     now: minuteOf(localTime(now, cal.tz)) + 1,
     workStart: minuteOf(process.env.PLAN_DAY_START) || 480,
     workEnd: minuteOf(process.env.PLAN_DAY_END) || 1380,
-    busy: [...active.map((b) => ({ start: minuteOf(b.start), end: b.end > b.start ? minuteOf(b.end) : 1440 })), ...relevant.map((e) => ({ start: clockOn(e.start, cal.today, cal.tz), end: clockOn(e.end, cal.today, cal.tz) }))],
-    covered: new Map(related.map((t, i) => [i, t ? active.filter((b) => b.taskId === t.id && b.status !== "done" && b.end > localTime(now, cal.tz)).reduce((n, b) => n + Math.max(0, minuteOf(b.end) - minuteOf(b.start)), 0) : 0])),
+    busy: busyWindows(cal, current, now),
+    covered: new Map(related.map((t, i) => [i, t ? active.filter((b) => b.taskId === t.id && b.status !== "done" && dayEndMinute(b.end) > minuteOf(localTime(now, cal.tz))).reduce((n, b) => n + Math.max(0, dayEndMinute(b.end) - minuteOf(b.start)), 0) : 0])),
   });
   const blocks = cal.verified ? scheduled.blocks : [];
   const left = cal.verified ? scheduled.left : Object.fromEntries(items.map((_, i) => [i, "Calendar could not be checked; no time reserved"]));
@@ -106,7 +163,8 @@ export function blocksForIntake(day: string, items: DayItem[], blocks: ReturnTyp
   return blocks.map((b) => {
     const item = items[b.index];
     const task = tasks.get(b.index);
-    return { start: b.start, end: b.end, blockId: blockId(day, b.start, item.title), title: item.title, taskId: task?.id,
-      kind: (item.kind === "routine" ? "routine" : item.minutes >= 60 ? "focus" : "task") as "routine" | "focus" | "task", pinned: !!item.start };
+    const title = b.title ?? item.title;
+    return { start: b.start, end: b.end, blockId: blockId(day, b.start, title), title, taskId: task?.id,
+      kind: (item.kind === "routine" ? "routine" : item.minutes >= 60 ? "focus" : "task") as "routine" | "focus" | "task", pinned: !!item.start || !!b.edited };
   });
 }

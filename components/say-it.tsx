@@ -16,7 +16,7 @@ import { useDictation } from "./transcribe-audio";
 // words stay on screen: try again, make them one task, or save them to the journal. A failed
 // transcription keeps the recording for another go.
 // v6: every task card shows how long it takes (his words, or Sol's guess, editable), and saving anything
-// for today has Sol fit the rest of the day around it — each task in its own time block.
+// for today offers the editable Plan my day review instead of automatically fitting blocks.
 
 const ICON = { task: ListTodo, block: TimerReset, event: CalendarPlus, goal: Target, habit: Repeat } as const;
 const PRIORITY = [
@@ -52,7 +52,7 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
   const [err, setErr] = useState("");
   const [leftover, setLeftover] = useState(""); // his words, when they didn't become cards
   const [saved, setSaved] = useState(false);
-  const [fit, setFit] = useState<{ state: "busy" | "done" | "failed"; text: string } | null>(null);
+  const [fit, setFit] = useState<{ state: "ready" | "busy" | "done" | "failed"; text: string } | null>(null);
   const voice = useDictation(setTranscript, { disabled: !!busy || transcript !== null, readyText: "Transcript ready to review." });
   const { mic } = voice;
 
@@ -106,13 +106,21 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
       setMissed("");
       saveId.current = "";
       router.refresh();
-      if (out.refit) void fitToday(heard);
+      if (out.refit && from === "today") setFit({ state: "ready", text: "Saved. Review and edit the time blocks before adding them to your calendar." });
+      else if (out.refit) void fitToday(heard);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy("");
     }
   }
+  function reviewDay(note: string) {
+    if (!note.trim()) return false;
+    const handled = !window.dispatchEvent(new CustomEvent("today-plan-transcript", { detail: note, cancelable: true }));
+    if (!handled) setErr("Open Plan my day and paste your transcript to review the times.");
+    return handled;
+  }
+
   // Sol fits the rest of today around what he just added (minutes on a long day). The saved items stay
   // whatever happens here; a failure only means the plan wasn't redrawn.
   async function fitToday(note: string) {
@@ -224,14 +232,13 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
           <label className="mb-1.5 block text-[13px] font-medium text-text" htmlFor={transcriptId}>Check your transcript</label>
           <textarea id={transcriptId} value={transcript} onChange={(e) => setTranscript(e.target.value)} rows={4} className="w-full rounded-[12px] border border-line bg-black/30 px-3 py-2.5 text-[14.5px] leading-relaxed" />
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => { const spoken = transcript.trim(); if (!spoken) return; setTranscript(null); void send(text.trim() ? `${text.trim()}\n${spoken}` : spoken); }} className="press h-11 rounded-[12px] bg-text px-3.5 text-sm font-semibold text-bg disabled:opacity-50">Review tasks</button>
             {from === "today" && <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => {
-              const detail = [text.trim(), transcript.trim()].filter(Boolean).join("\n");
-              if (!window.dispatchEvent(new CustomEvent("today-plan-transcript", { detail, cancelable: true }))) {
+              if (reviewDay([text.trim(), transcript.trim()].filter(Boolean).join("\n"))) {
                 setTranscript(null);
                 setText("");
               }
-            }} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm">Use in Plan my day</button>}
+            }} className="press h-11 rounded-[12px] bg-text px-3.5 text-sm font-semibold text-bg">Review in Plan my day</button>}
+            <button type="button" disabled={!!busy || !transcript.trim()} onClick={() => { const spoken = transcript.trim(); if (!spoken) return; setTranscript(null); void send(text.trim() ? `${text.trim()}\n${spoken}` : spoken); }} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm">{from === "today" ? "Review individual tasks" : "Review tasks"}</button>
             <button type="button" onClick={() => setTranscript(null)} className="press h-11 rounded-[12px] border border-line-hi px-3.5 text-sm text-muted">Discard transcript</button>
           </div>
         </div>
@@ -338,6 +345,11 @@ export function SayIt({ placeholder = "Gym at 6 for an hour, finish the 383 pitc
         <p role="status" className={cn("flex items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px]", fit.state === "failed" ? "text-warn" : fit.state === "done" ? "text-ok" : "text-muted")}>
           {fit.state === "busy" && <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />}
           <span className="min-w-0 flex-1">{fit.text}</span>
+          {fit.state === "ready" && (
+            <button onClick={() => { if (reviewDay(heard)) setFit(null); }} className="press h-8 shrink-0 rounded-[9px] border border-line-hi px-2.5 text-xs">
+              Review blocks
+            </button>
+          )}
           {fit.state === "failed" && (
             <button onClick={() => void fitToday(heard)} className="press h-8 shrink-0 rounded-[9px] border border-line-hi px-2.5 text-[12px] text-text">
               Fit again

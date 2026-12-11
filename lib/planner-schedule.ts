@@ -35,9 +35,9 @@ export function planRevision(plan: DayPlan | null): string {
 export function protectedPlanBlocks(plan: DayPlan | null, now: Date, tz: string): PlanBlock[] {
   const cutoff = dateAndMinute(now, tz)?.minute ?? 0;
   return activeBlocks(plan)
-    .filter((b) => b.pinned || b.startedAt || b.status === "running" || b.status === "done" || minuteOf(b.end) <= cutoff)
-    .map(({ id, start, end, title, kind, projectId, taskId, goalId }) =>
-      ({ blockId: id, start, end, title, kind, projectId, taskId, goalId }));
+    .filter((b) => b.pinned || b.startedAt || b.status === "running" || b.status === "done" || minuteOf(b.end) <= cutoff || minuteOf(b.start) <= cutoff && timesOf(b).end > cutoff)
+    .map(({ id, start, end, title, kind, projectId, taskId, goalId, pinned }) =>
+      ({ blockId: id, start, end, title, kind, projectId, taskId, goalId, pinned }));
 }
 
 export function eventOnDay(e: CalEvent, day: string, tz: string): boolean {
@@ -46,38 +46,39 @@ export function eventOnDay(e: CalEvent, day: string, tz: string): boolean {
   return !!start && !!end && start.day <= day && (end.day > day || (end.day === day && end.minute > 0));
 }
 
-export function freePlanningSlots(t: { today: string; tz: string; events: CalEvent[] }, now: Date, extraBusy: FreeSlot[], dayStart: string, dayEnd: string): FreeSlot[] {
+export function freePlanningSlots(t: { today: string; tz: string; events: CalEvent[] }, now: Date, extraBusy: FreeSlot[], dayStart: string, dayEnd: string, exact = false): FreeSlot[] {
   const local = dateAndMinute(now, t.tz);
   if (!local || local.day > t.today) return [];
-  const start = Math.max(ceilQuarter(minuteOf(dayStart)), local.day === t.today ? ceilQuarter(local.minute) : 0);
-  const end = floorQuarter(minuteOf(dayEnd));
-  if (!(end - start >= QUARTER)) return [];
+  const up = exact ? Math.ceil : ceilQuarter, down = exact ? Math.floor : floorQuarter;
+  const start = Math.max(up(minuteOf(dayStart)), local.day === t.today ? up(local.minute) : 0);
+  const end = down(minuteOf(dayEnd));
+  if (!(end - start >= (exact ? 1 : QUARTER))) return [];
   const busy = [...extraBusy];
   for (const event of t.events) {
     // All-day entries describe the date, not a timed commitment. Our old plan is replaceable;
     // the caller supplies any kept current blocks explicitly.
     if (event.allDay || event.planned || !eventOnDay(event, t.today, t.tz)) continue;
     const s = dateAndMinute(event.start, t.tz)!, e = dateAndMinute(event.end, t.tz)!;
-    busy.push({ start: s.day < t.today ? 0 : floorQuarter(s.minute), end: e.day > t.today ? dayMinutes : ceilQuarter(e.minute) });
+    busy.push({ start: s.day < t.today ? 0 : down(s.minute), end: e.day > t.today ? dayMinutes : up(e.minute) });
   }
-  return subtractSlots([{ start, end }], busy);
+  return subtractSlots([{ start, end }], busy, exact);
 }
 
-function subtractSlots(free: FreeSlot[], occupied: FreeSlot[]): FreeSlot[] {
+function subtractSlots(free: FreeSlot[], occupied: FreeSlot[], exact = false): FreeSlot[] {
   let slots = free;
   for (const block of occupied) {
     if (!(block.start < block.end)) continue;
     slots = slots.flatMap((slot) => {
       if (block.start >= slot.end || block.end <= slot.start) return [slot];
-      const left = { start: slot.start, end: floorQuarter(block.start) };
-      const right = { start: ceilQuarter(block.end), end: slot.end };
-      return [left, right].filter((part) => part.end - part.start >= QUARTER);
+      const left = { start: slot.start, end: exact ? block.start : floorQuarter(block.start) };
+      const right = { start: exact ? block.end : ceilQuarter(block.end), end: slot.end };
+      return [left, right].filter((part) => part.end - part.start >= (exact ? 1 : QUARTER));
     });
   }
   return slots;
 }
 
-export const timesOf = (b: PlanBlock): FreeSlot => ({ start: minuteOf(b.start), end: minuteOf(b.end) });
+export const timesOf = (b: Pick<PlanBlock, "start" | "end">): FreeSlot => ({ start: minuteOf(b.start), end: b.end <= b.start ? dayMinutes + minuteOf(b.end) : minuteOf(b.end) });
 
 export function taskDeadline(t: Todo, day: string): number {
   const timed = t.due?.startsWith(`${day}T`) ? minuteOf(t.due.slice(11)) : NaN;
