@@ -1,3 +1,6 @@
+import { approvalRequest } from "../lib/chat-live";
+import { Lanes } from "./lanes";
+import { roomBusy } from "./room";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -95,7 +98,8 @@ const releaseLock = () => {
   }
 };
 process.on("exit", releaseLock);
-for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => process.exit(0));
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
 const TICK_MS = 3_000;
 const SYNC_MS = 30_000;
@@ -110,8 +114,8 @@ let forceSync = true;
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 const save = (job: Job) => {
-  jobs.set(job.id, job);
   writeJob(job);
+  jobs.set(job.id, job);
 };
 const isActive = (job: Job) => active.get(job.agent)?.id === job.id;
 
@@ -179,14 +183,17 @@ async function sync() {
         job.status = "closed";
         job.pending = undefined;
         save(job);
-        await removeWorktree(job.repo, job.id).catch((e) => log("worktree cleanup", job.id, e.message));
+        lanes.start("cleanup:"+job.id, async () => { await removeWorktree(job.repo,job.id); });
         continue;
       }
 
       // A "no repo label" job starts once the label is added.
       if (job.status === "failed" && !job.turns.length && repoOf(issue)) {
-        job.repo = repoOf(issue)!;
-        job.base = await repoBase(job.repo);
+        const repo = repoOf(issue)!;
+        const base = await repoBase(repo);
+        if (job.status !== "failed" || job.pending || isActive(job)) continue;
+        job.repo = repo;
+        job.base = base;
         job.status = "queued";
         job.error = undefined;
         job.pending = { prompt: "", source: "linear" };
@@ -196,6 +203,7 @@ async function sync() {
       // Linear comments starting with "@claude" / "@codex" continue the session.
       if ((job.status === "waiting" || job.status === "failed") && !job.pending && job.turns.length && job.issueId) {
         const comments = await issueComments(job.issueId).catch(() => []);
+        if (job.pending || isActive(job) || !["waiting","failed"].includes(job.status)) continue;
         const unseen = comments.filter((c) => !job.seenCommentIds.includes(c.id));
         if (!unseen.length) continue;
         job.seenCommentIds.push(...unseen.map((c) => c.id));
@@ -224,7 +232,7 @@ async function createChat(chat: NewChat) {
     title: chat.title,
     description: chat.prompt,
     repo: chat.repo,
-    base: chat.repo ? await repoBase(chat.repo) : undefined,
+    base: undefined, // resolved in runTurn, outside the inbox
     branch: chat.fromBranch ?? branchFor(chat.id),
     fromBranch: chat.fromBranch,
     group: chat.group,
@@ -239,108 +247,134 @@ async function createChat(chat: NewChat) {
   log("new chat", job.id, job.agent, job.repo);
 }
 
+const installing = new Set<string | undefined>();
 let skillInstalls: Promise<void> = Promise.resolve();
 
 async function handleInbox() {
-  for (const { item, ack } of claimInbox()) {
-    if (item.kind === "sync") {
-      forceSync = true;
-      ack();
-      continue;
-    }
-    if (item.kind === "skill-install") {
-      // In the background, one at a time — a big pack takes a while and mustn't hold up chat turns.
-      skillInstalls = skillInstalls.then(() => installSkillsFromGithub(item.url));
-      ack();
-      continue;
-    }
-    if (item.kind === "create") {
-      await createChat(item.chat).catch((e) => log("create chat", e instanceof Error ? e.message : e));
-      ack();
-      continue;
-    }
-    if (item.kind === "room-create" || item.kind === "room-cancel") {
-      try {
+  for (const { item, ack, retry } of claimInbox()) {
+    try {
+      if (item.kind === "sync") {
+        forceSync = true;
+        ack();
+        continue;
+      }
+      if (item.kind === "skill-install") {
+        // In the background, one at a time — a big pack takes a while and mustn't hold up chat turns.
+        if (installing.has(item.eventId)) continue;
+        installing.add(item.eventId);
+        skillInstalls = skillInstalls.then(() => installSkillsFromGithub(item.url))
+          .then(ack, retry).finally(() => { installing.delete(item.eventId); });
+        continue;
+      }
+      if (item.kind === "create") {
+        await createChat(item.chat);
+        ack();
+        continue;
+      }
+      if (item.kind === "room-create" || item.kind === "room-cancel") {
         if (item.kind === "room-create") createRoom(item.room);
         else cancelRoom(item.roomId);
-      } catch (e) {
-        log("room", e instanceof Error ? e.message : e);
+        ack();
+        continue;
+      }
+      const job = jobs.get(item.jobId);
+      if (!job) {
+        retry();
+        continue;
+      }
+      // Already applied before a crash (the event id is saved in the same write as its effect).
+      if (item.eventId && job.seenEvents?.includes(item.eventId)) {
+        ack();
+        continue;
+      }
+      if (item.revision && job.updatedAt !== item.revision) {
+        appendLog(job.id,{kind:"error",text:"Dashboard action expired after a job update. Review the current turn."});
+        ack();
+        continue;
+      }
+      const before = { ...job, imported:job.imported ? structuredClone(job.imported) : undefined };
+      const persist = (j: Job) => {
+        try { save(j); }
+        catch (error) {
+          for (const key of Object.keys(j)) Reflect.deleteProperty(j,key);
+          Object.assign(j, before);
+          throw error;
+        }
+      };
+      const seen = (j: Job) => {
+        if (item.eventId) j.seenEvents = [...(j.seenEvents ?? []), item.eventId].slice(-200);
+      };
+      if (item.kind === "cancel") {
+        const interrupted=job.turns.at(-1);
+        if(interrupted && !interrupted.endedAt) job.turns=[...job.turns.slice(0,-1),{...interrupted,endedAt:new Date().toISOString(),ok:false,result:"Stopped by user"}];
+        job.pending = undefined;
+        job.status = "cancelled";
+        seen(job);
+        persist(job);
+        if(isActive(job)) killTree(active.get(job.agent)?.child);
+        appendLog(job.id, { kind: "error", text: "Stopped from the dashboard" });
+      }
+      if (item.kind === "archive" && !isActive(job) && job.status !== "preparing") {
+        job.status = "closed";
+        job.pending = undefined;
+        seen(job);
+        persist(job);
+        if (job.imported) releaseReservation(job.imported.sessionId, job.imported.generation);
+        if (job.repo) lanes.start("cleanup:"+job.id, async () => { await removeWorktree(job.repo,job.id); });
+      }
+      if (item.kind === "return" && job.imported && job.owner === "vps" && job.status !== "closed" && job.status !== "preparing") {
+        // Freeze: no new turns; the export is written once any running turn has ended (see exportReturns).
+        job.owner = "returning";
+        job.pending = undefined;
+        job.imported.export = { status: "pending" };
+        seen(job);
+        persist(job);
+        appendLog(job.id, { kind: "turn", text: "Bringing this chat back to the PC — finishing up and packing it." });
+      }
+      if (item.kind === "keep" && job.owner === "returning") {
+        job.owner = "vps";
+        if (job.imported) job.imported.export = undefined;
+        seen(job);
+        persist(job);
+        appendLog(job.id, { kind: "turn", text: "Kept on the VPS — you can keep chatting here." });
+      }
+      if (item.kind === "complete" && job.owner === "returning" && job.imported?.export?.digest === item.digest) {
+        job.owner = "pc";
+        job.status = "closed";
+        seen(job);
+        persist(job);
+        releaseReservation(job.imported.sessionId, job.imported.generation);
+        appendLog(job.id, { kind: "turn", text: "Back on the PC — continue there with claude --resume." });
+        if (job.repo) lanes.start("cleanup:"+job.id, async () => { await removeWorktree(job.repo,job.id); });
+      }
+      const hasReply = item.kind === "reply" && (!!item.prompt.trim() || !!item.skills?.length);
+      if (hasReply && job.status==="closed") {
+        appendLog(job.id,{kind:"error",text:"Chat closed before the message arrived."});
+        retry();
+        continue;
+      }
+      if (hasReply && job.owner && job.owner !== "vps") {
+        appendLog(job.id, { kind: "error", text: job.owner === "pc" ? "This chat is back on the PC — continue it there." : "This chat is being returned to the PC. Tap “Keep on VPS” to continue here instead." });
+        seen(job);
+        persist(job);
+      } else if (hasReply && item.kind === "reply") {
+        // A reply to a running turn waits until that turn ends; a hand-off still preparing gets it after.
+        const skills = [...new Set([...(job.pending?.skills ?? []), ...(item.skills ?? [])])];
+        job.pending = {
+          prompt: [job.pending?.prompt, item.prompt.trim()].filter(Boolean).join("\n\n"),
+          source: "dashboard",
+          decision: item.decision ?? job.pending?.decision,
+          ...(skills.length ? { skills } : {}),
+        };
+        if (!isActive(job) && job.status !== "preparing") job.status = "queued";
+        seen(job);
+        persist(job);
       }
       ack();
-      continue;
+    } catch (error) {
+      log("inbox retry", item.eventId, error instanceof Error ? error.message : error);
+      retry();
     }
-    const job = jobs.get(item.jobId);
-    if (!job) {
-      ack();
-      continue;
-    }
-    // Already applied before a crash (the event id is saved in the same write as its effect).
-    if (item.eventId && job.seenEvents?.includes(item.eventId)) {
-      ack();
-      continue;
-    }
-    const seen = (j: Job) => {
-      if (item.eventId) j.seenEvents = [...(j.seenEvents ?? []), item.eventId].slice(-200);
-    };
-    if (item.kind === "cancel") {
-      if (isActive(job)) killTree(active.get(job.agent)?.child);
-      job.pending = undefined;
-      job.status = "cancelled";
-      seen(job);
-      save(job);
-      appendLog(job.id, { kind: "error", text: "Stopped from the dashboard" });
-    }
-    if (item.kind === "archive" && !isActive(job) && job.status !== "preparing") {
-      job.status = "closed";
-      job.pending = undefined;
-      seen(job);
-      save(job);
-      if (job.imported) releaseReservation(job.imported.sessionId, job.imported.generation);
-      if (job.repo) await removeWorktree(job.repo, job.id).catch((e) => log("worktree cleanup", job.id, e.message));
-    }
-    if (item.kind === "return" && job.imported && job.owner === "vps" && job.status !== "closed" && job.status !== "preparing") {
-      // Freeze: no new turns; the export is written once any running turn has ended (see exportReturns).
-      job.owner = "returning";
-      job.pending = undefined;
-      job.imported.export = { status: "pending" };
-      seen(job);
-      save(job);
-      appendLog(job.id, { kind: "turn", text: "Bringing this chat back to the PC — finishing up and packing it." });
-    }
-    if (item.kind === "keep" && job.owner === "returning") {
-      job.owner = "vps";
-      if (job.imported) job.imported.export = undefined;
-      seen(job);
-      save(job);
-      appendLog(job.id, { kind: "turn", text: "Kept on the VPS — you can keep chatting here." });
-    }
-    if (item.kind === "complete" && job.owner === "returning" && job.imported?.export?.digest === item.digest) {
-      job.owner = "pc";
-      job.status = "closed";
-      seen(job);
-      save(job);
-      releaseReservation(job.imported.sessionId, job.imported.generation);
-      appendLog(job.id, { kind: "turn", text: "Back on the PC — continue there with claude --resume." });
-      if (job.repo) await removeWorktree(job.repo, job.id).catch((e) => log("worktree cleanup", job.id, e.message));
-    }
-    const hasReply = item.kind === "reply" && (!!item.prompt.trim() || !!item.skills?.length);
-    if (hasReply && job.owner && job.owner !== "vps") {
-      appendLog(job.id, { kind: "error", text: job.owner === "pc" ? "This chat is back on the PC — continue it there." : "This chat is being returned to the PC. Tap “Keep on VPS” to continue here instead." });
-      seen(job);
-      save(job);
-    } else if (hasReply && item.kind === "reply") {
-      // A reply to a running turn waits until that turn ends; a hand-off still preparing gets it after.
-      const skills = [...new Set([...(job.pending?.skills ?? []), ...(item.skills ?? [])])];
-      job.pending = {
-        prompt: [job.pending?.prompt, item.prompt.trim()].filter(Boolean).join("\n\n"),
-        source: "dashboard",
-        ...(skills.length ? { skills } : {}),
-      };
-      if (!isActive(job) && job.status !== "preparing") job.status = "queued";
-      seen(job);
-      save(job);
-    }
-    ack();
   }
 }
 
@@ -405,6 +439,7 @@ async function exportReturns() {
         const sha = await publishBranch(wt, job.branch, job.id);
         code = { repo: job.repo, ref: `refs/heads/${job.branch}`, sha, snapshotSha: job.imported.snapshot?.sha };
       }
+      if (job.owner !== "returning" || !job.imported.export) continue;
       const digest = writeExport(job, code);
       job.imported.export = { status: "ready", at: new Date().toISOString(), digest };
       appendLog(job.id, { kind: "tool", text: `Packed for the PC${code ? ` · ${job.branch} @ ${code.sha.slice(0, 7)}` : ""} — run /takeback on the PC.` });
@@ -448,12 +483,12 @@ function relayNote(job: Job): string {
 
 function brief(job: Job): string {
   // Hermes has its own memory, skills and workspace; it just gets the message.
-  if (job.agent === "hermes") return job.description;
+  if (job.agent === "hermes") return job.description + "\nIf blocked on a decision, end with APPROVAL REQUIRED: followed by one specific request.";
   const where = job.fromBranch
     ? `a git worktree on branch \`${job.branch}\`, which continues work handed off from Lind's PC`
     : `a git worktree on branch \`${job.branch}\`, created from \`origin/${job.base}\``;
   const head = job.issueId ? `You are working unattended on Linear issue ${job.id}: "${job.title}".` : `You are working unattended on: "${job.title}".`;
-  return `${head}
+  return `${head}\nIf you need a decision, stop and finish with one line headed APPROVAL REQUIRED: describing the exact proposed action. Never act on an unapproved request.
 
 Repository: ${job.repo}. ${repoNotes(job.repo)}
 
@@ -501,6 +536,8 @@ async function continueRelay(job: Job, result: string, pushed: boolean) {
 
 async function runTurn(job: Job) {
   const agent = job.agent;
+  if (job.repo && !job.base && agent !== "hermes") job.base = await repoBase(job.repo);
+  if (job.status !== "queued" || !job.pending) { active.delete(agent); return; }
   const turn: Turn = { ...job.pending!, startedAt: new Date().toISOString() };
   const shown = turn.prompt;
   if (job.imported?.needsPreamble) {
@@ -548,6 +585,7 @@ async function runTurn(job: Job) {
       turn.prompt += `\n\n## Working directory\nWork only inside \`${wt}\` (run \`pwd\` to confirm). Never read, edit, or run git commands in /opt/agent-dashboard — that is the live production checkout.`;
       save(job);
     }
+    if ((job.status as Job["status"]) === "cancelled") return;
     const res = await runAgent({
       agent,
       cwd: wt,
@@ -561,21 +599,23 @@ async function runTurn(job: Job) {
     });
     if (res.sessionId) job.sessionId = res.sessionId;
     if (res.ok && job.imported) job.imported.needsPreamble = false;
+    if ((job.status as Job["status"]) === "cancelled") return;
     Object.assign(turn, { endedAt: new Date().toISOString(), ok: res.ok, result: res.result, costUsd: res.costUsd });
 
-    // A stop during the run already set the status — keep it.
-    if ((job.status as Job["status"]) === "cancelled") return;
 
     // Saving the work is separate from the turn's outcome: a push or PR failure is logged, never
     // allowed to replace what the agent said.
     let pushed = false;
-    if (usesRepo) {
+    const awaitingDecision = !!approvalRequest(res.result);
+    const mayPublish = !awaitingDecision && turn.decision !== "decline";
+    if (usesRepo && mayPublish) {
       try {
         pushed = await pushBranch(wt, base, job.branch, job.id);
       } catch (e) {
         appendLog(job.id, { kind: "error", text: `Couldn't push ${job.branch}: ${e instanceof Error ? e.message : e}` });
       }
     }
+    if ((job.status as Job["status"]) === "cancelled") return;
     if (pushed) {
       try {
         job.prUrl =
@@ -591,9 +631,10 @@ async function runTurn(job: Job) {
       }
       appendLog(job.id, { kind: "tool", text: `Pushed ${job.branch}${job.prUrl ? ` · ${job.prUrl}` : ""}` });
     }
+    if ((job.status as Job["status"]) === "cancelled") return;
     job.status = res.ok ? "waiting" : "failed";
     if (!res.ok) job.error = res.result.slice(0, 500);
-    if (res.ok && job.turns.length === 1) await continueRelay(job, res.result, pushed).catch((e) => log("relay", job.id, e.message));
+    if (res.ok && mayPublish && (job.turns.length === 1 || turn.decision==="approve")) await continueRelay(job, res.result, pushed).catch((e) => log("relay", job.id, e.message));
 
     if (job.issueId) {
       const lines = [
@@ -610,6 +651,7 @@ async function runTurn(job: Job) {
       job.seenCommentIds = after.map((c) => c.id);
     }
   } catch (err) {
+    if ((job.status as Job["status"]) === "cancelled") return;
     const msg = err instanceof Error ? err.message : String(err);
     Object.assign(turn, { endedAt: new Date().toISOString(), ok: false, result: msg });
     job.status = "failed";
@@ -619,7 +661,7 @@ async function runTurn(job: Job) {
   } finally {
     active.delete(agent);
     // A reply that arrived mid-turn queues the next turn.
-    if (job.pending && (job.status as Job["status"]) !== "cancelled") job.status = "queued";
+    if (job.pending) job.status = "queued";
     save(job);
   }
 }
@@ -630,10 +672,14 @@ function activeTenants(): Tenant[] {
 }
 
 async function tick() {
-  writeHeartbeat({ active: [...active.values()].map((a) => a.id) });
   await handleInbox();
-  await importHandoffs().catch((e) => log("handoff import", e instanceof Error ? e.message : e));
-  await exportReturns().catch((e) => log("handoff export", e instanceof Error ? e.message : e));
+  if (stopping || fs.existsSync(drainFile)) return;
+  dispatch();
+}
+
+async function services() {
+  lanes.start("imports", importHandoffs);
+  lanes.start("exports", exportReturns);
   try {
     syncSkillsTick();
   } catch (e) {
@@ -697,11 +743,14 @@ async function tick() {
       log("sweep", e instanceof Error ? e.message : e);
     }
   }
-  if (forceSync || Date.now() - lastSync > SYNC_MS) {
+  if ((forceSync || Date.now() - lastSync > SYNC_MS) && lanes.start("linear",sync)) {
     forceSync = false;
     lastSync = Date.now();
-    await sync().catch((e) => log("sync failed", e instanceof Error ? e.message : e));
+
   }
+}
+
+function dispatch() {
   // One turn per agent at a time: Claude and Codex can work in parallel.
   for (const agent of VPS_AGENTS) {
     if (active.has(agent)) continue;
@@ -712,22 +761,40 @@ async function tick() {
     log("run", next.id, agent);
     active.set(agent, { id: next.id }); // claim before the async start so the next tick can't double-start
     // Not awaited: ticks keep draining the inbox (stop, replies) while the agent works.
-    void runTurn(next).then(() => log("done", next.id, next.status));
+    void runTurn(next).then(() => log("done", next.id, next.status)).catch(error => {
+      if (active.get(agent)?.id === next.id) active.delete(agent);
+      log("turn failed", next.id, error);
+      next.status = "failed";
+      next.error = "Runner could not persist the turn. Review before retrying.";
+      save(next);
+    });
   }
 }
 
 log("runner started,", jobs.size, "jobs on disk");
-// A tick that never settles (a request with no timeout) used to stop every later tick for good. Past
-// TICK_STUCK_MS the next tick goes ahead; the stuck one's late result is harmless (each step is idempotent).
-const TICK_STUCK_MS = 10 * 60_000;
-let ticking = 0;
-setInterval(async () => {
-  if (ticking && Date.now() - ticking < TICK_STUCK_MS) return;
-  if (ticking) log("tick", `the last tick hung for ${Math.round((Date.now() - ticking) / 60_000)} min — starting a new one`);
-  const mine = (ticking = Date.now());
-  try {
-    await runAs(ownerTenant(), tick);
-  } finally {
-    if (ticking === mine) ticking = 0;
+const lanes = new Lanes();
+const drainFile = path.join(DATA_DIR,"runner.drain");
+function pulse() {
+  const drain = fs.existsSync(drainFile) ? fs.readFileSync(drainFile,"utf8").trim() : "";
+  const drained = !active.size && !lanes.busy && !preparing.size && !installing.size && !roomBusy();
+  // Direct CLI processes only. Do not attribute the whole host or a shared container to one agent.
+  const rssMiB:Record<string,number>={};
+  if(process.platform==="linux") for(const [agent,slot] of active){
+    if(!slot.child?.pid) continue;
+    try {
+      const kb=fs.readFileSync(`/proc/${slot.child.pid}/status`,"utf8").match(/^VmRSS:\s+(\d+)/m);
+      if(kb) rssMiB[agent]=Math.round(Number(kb[1])/1024);
+    }catch { /* process exited between samples */ }
   }
-}, TICK_MS);
+  writeHeartbeat({rssMiB,active:[...active.values()].map(a=>a.id), draining: stopping || !!drain,
+    drained: drained ? drain : "", pid:process.pid});
+  if (stopping && drained) process.exit(0);
+  if (stopping || drain) return;
+  lanes.start("inbox",tick);
+  lanes.start("services",services);
+}
+function safePulse() {
+  try { runAs(ownerTenant(), pulse); } catch (error) { log("runner pulse",error); }
+}
+safePulse();
+setInterval(safePulse,TICK_MS);

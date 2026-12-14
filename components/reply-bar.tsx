@@ -1,4 +1,5 @@
 "use client";
+import {useDraft} from "./use-draft";
 
 import { LoaderCircle, Mic, RotateCcw, SendHorizontal, Square } from "lucide-react";
 import { useRef, useState } from "react";
@@ -11,17 +12,19 @@ import { useDictation } from "./transcribe-audio";
 // into the box so Lind can check the words before sending. With an `agent`, "/" opens that agent's
 // skills; picked skills ride along as chips and the server turns them into the real invocation.
 export function ReplyBar({
+  draftKey,
   placeholder,
   disabled,
   onSend,
   agent,
 }: {
+  draftKey?: string;
   placeholder: string;
   disabled?: boolean;
   onSend: (text: string, skills: string[]) => Promise<string | void>; // resolves to a notice to show; throws on failure
   agent?: AgentKey;
 }) {
-  const [text, setText] = useState("");
+  const [text,setText]=useDraft(draftKey);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);

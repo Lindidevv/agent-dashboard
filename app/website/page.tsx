@@ -286,7 +286,7 @@ async function WebsitePage() {
             {s.deploy && (
               <div className="flex items-center gap-3 border-b border-line px-4 py-3">
                 <GitCommitHorizontal className="h-4 w-4 text-codex" />
-                <a href={`https://github.com/Lind-hack/383lajme/commit/${s.deploy.sha}`} target="_blank" rel="noreferrer" className="font-mono text-sm hover:text-codex">
+                <a href={`https://github.com/Lindidevv/383lajme/commit/${s.deploy.sha}`} target="_blank" rel="noreferrer" className="font-mono text-sm hover:text-codex">
                   {s.deploy.sha.slice(0, 7)}
                 </a>
                 <span className={cn("text-xs", s.deploy.verified ? "text-ok" : "text-warn")}>{s.deploy.verified ? "live · verified main deploy" : `live · ${s.deploy.source} — not verified`}</span>
@@ -298,7 +298,7 @@ async function WebsitePage() {
               deploys.map((d) => (
                 <div key={`${d.sha}-${d.at}`} className="flex items-center gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
                   <Dot tone={d.verified ? "ok" : "warn"} />
-                  <a href={`https://github.com/Lind-hack/383lajme/commit/${d.sha}`} target="_blank" rel="noreferrer" className="font-mono hover:text-codex">
+                  <a href={`https://github.com/Lindidevv/383lajme/commit/${d.sha}`} target="_blank" rel="noreferrer" className="font-mono hover:text-codex">
                     {d.sha.slice(0, 7)}
                   </a>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted">{d.verified ? "main · production" : `${d.ref} · ${d.source}`}</span>

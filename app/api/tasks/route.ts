@@ -1,3 +1,4 @@
+import { canonicalRepo } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { AGENT_META, VPS_AGENTS, type AgentKey, type TaskAgent } from "@/lib/agents";
 import { draftTask, transcribe } from "@/lib/groq";
@@ -22,7 +23,8 @@ async function POST_(request: Request) {
     const agentRaw = String(form.get("agent") ?? "");
     const agent = TASK_AGENTS.includes(agentRaw as TaskAgent) ? (agentRaw as TaskAgent) : undefined;
     const repos = (await listRepos()).map((r) => r.name);
-    const repoRaw = String(form.get("repo") ?? "");
+    const repoRaw = canonicalRepo(String(form.get("repo") ?? ""));
+    if (repoRaw && !repos.includes(repoRaw)) return NextResponse.json({error:"Repository unavailable. Select a repository again."},{status:409});
     const repo = repos.includes(repoRaw) ? repoRaw : undefined;
     const tracked = mode === "single" && (form.get("linear") === "1" || agent === "codex-cloud");
 

@@ -87,6 +87,21 @@ export function CommandPalette({ nav, onTalk }: { nav: Nav[]; onTalk: () => void
     [close, router],
   );
 
+  const [hits,setHits]=useState<{group:string;label:string;hint?:string;href:string}[]>([]);
+  useEffect(()=>{
+    setHits([]);
+    if(!open||q.trim().length<2) return;
+    const controller=new AbortController();
+    const timer=setTimeout(async()=>{
+      try {
+        const res=await fetch("/api/palette?q="+encodeURIComponent(q.trim()),{signal:controller.signal,cache:"no-store"});
+        const body=await res.json();
+        if(!controller.signal.aborted) setHits(body.results??[]);
+      }catch{}
+    },300);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[open,q]);
+
   const items = useMemo<Item[]>(() => {
     const query = q.trim();
     const out: Item[] = [];
@@ -119,10 +134,11 @@ export function CommandPalette({ nav, onTalk }: { nav: Nav[]; onTalk: () => void
       .filter((x) => x.s > 0)
       .slice(0, query ? 5 : 3)
       .map(({ r }) => ({ id: `r-${r.id}`, group: "Roasts", label: r.title, hint: r.status, agents: r.agents, run: () => go(r.href) }));
-    return [...out, ...chats, ...rooms];
-  }, [q, data, nav, go, close, onTalk]);
+    return [...out,...hits.map((h,i)=>({...h,id:"hit-"+i,icon:Search,run:()=>go(h.href)})), ...chats, ...rooms];
+  }, [q, data, nav, go, close, onTalk,hits]);
 
   useEffect(() => setActive(0), [q]);
+  useEffect(()=>setActive(i=>Math.min(i,Math.max(0,items.length-1))),[items.length]);
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -160,7 +176,7 @@ export function CommandPalette({ nav, onTalk }: { nav: Nav[]; onTalk: () => void
             ref={input}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Jump to… or type a task to roast or ask"
+            placeholder="Search chats, projects, tasks and memory"
             aria-label="Search pages, chats and actions"
             role="combobox"
             aria-expanded="true"

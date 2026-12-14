@@ -1,11 +1,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const learningRepo = "Lind-hack/learning-lab";
-const initialRepos = ["Lind-hack/383lajme", "Lind-hack/agent-dashboard", learningRepo];
+const learningRepo = "Lindidevv/learning-lab";
+const initialRepos = ["Lindidevv/383lajme", "Lindidevv/agent-dashboard", learningRepo];
 
 // Preserve existing entries and unrelated settings. Never print the env file: it contains secrets.
 export function addLearningRepo(source) {
+  source = source.replace(/^AGENT_REPOS=.*$/m, line => line.replace(/(^|[=,"' ])Lind-hack\/(383lajme|agent-dashboard|learning-lab)(?=[,"' ]|$)/gi,"$1Lindidevv/$2"));
   const line = /^AGENT_REPOS=(.*)$/m;
   const match = source.match(line);
   if (!match) return `${source}${source.endsWith("\n") ? "" : "\n"}AGENT_REPOS=${initialRepos.join(",")}\n`;

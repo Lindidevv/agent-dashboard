@@ -25,7 +25,7 @@ LINEAR_API_KEY=
 LINEAR_TEAM_KEY=
 GROQ_API_KEY=
 GITHUB_TOKEN=
-AGENT_REPOS=Lind-hack/383lajme,Lind-hack/agent-dashboard,Lind-hack/learning-lab
+AGENT_REPOS=Lindidevv/383lajme,Lindidevv/agent-dashboard,Lindidevv/learning-lab
 DASHBOARD_PASSWORD=$(openssl rand -base64 18)
 SESSION_SECRET=$(openssl rand -hex 32)
 WIDGET_READ_TOKEN=$(openssl rand -hex 32)
@@ -71,7 +71,7 @@ Restart=always
 RestartSec=10
 # Let a running Claude turn finish its current tool call before the kill.
 KillMode=mixed
-TimeoutStopSec=30
+TimeoutStopSec=1800
 
 [Install]
 WantedBy=multi-user.target

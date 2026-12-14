@@ -28,7 +28,7 @@ async function call(method: string, body: unknown, url = "/api/todos") {
   return out;
 }
 
-export function TodoBoard({ lists, goals, day, tomorrow }: { lists: Lists; goals: Goal[]; day: string; tomorrow: string }) {
+export function TodoBoard({ selected, lists, goals, day, tomorrow }: { selected?:Todo; lists: Lists; goals: Goal[]; day: string; tomorrow: string }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [est, setEst] = useState(30);
@@ -71,6 +71,9 @@ export function TodoBoard({ lists, goals, day, tomorrow }: { lists: Lists; goals
 
   return (
     <section id="tasks" className="mt-8 scroll-mt-20">
+      {selected&&<Panel className="mb-4 border-hud/40"><p className="px-4 pt-3 text-xs text-hud">Search result</p>
+        <TodoRow t={Object.values(lists).flat().find(t=>t.id===selected.id)??selected} goal={selected.goalId?goalTitle.get(selected.goalId):undefined} busy={busy} run={run} tomorrow={tomorrow} goals={goals}/>
+      </Panel>}
       <SectionTitle right={`${lists.done.length}/${lists.done.length + open.length} done · ${fmt(leftMin)} left`}>Tasks</SectionTitle>
       <Panel className="overflow-hidden">
         <form

@@ -20,9 +20,9 @@ def configure(env_file: Path) -> bool:
     info = env_file.stat()
     fd, name = tempfile.mkstemp(prefix=".agent-dashboard-env-", dir=env_file.parent)
     try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
-        os.fchown(fd, info.st_uid, info.st_gid)
         with os.fdopen(fd, "w") as output:
+            os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+            os.fchown(fd, info.st_uid, info.st_gid)
             output.write(text)
             output.flush()
             os.fsync(output.fileno())

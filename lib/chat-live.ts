@@ -1,6 +1,6 @@
 import { repoShort } from "./config";
 import { parseProgress, type LogLike } from "./progress";
-import { listJobs, readLog } from "./store";
+import { listJobs, readLog, type Job } from "./store";
 
 // The chats board (v5): every chat that's working or waiting on Lind, with where it is — its own step
 // plan (PLAN / STEP / DONE), else the phase read from its latest tool calls — and its latest line.
@@ -22,6 +22,11 @@ export type LiveChat = {
   startedAt?: string;
   last: string; // the newest thing it said or did, one line
   pr?: string;
+  approval?: string;
+  paths: string[];
+  interrupted: boolean;
+  canControl: boolean;
+  queue?: number;
 };
 
 const oneLine = (s: string) =>
@@ -32,10 +37,21 @@ const oneLine = (s: string) =>
     .trim()
     .slice(0, 180);
 
-export function liveChats(): LiveChat[] {
+export function approvalRequest(result?:string){
+  return result?.trim().match(/(?:^|\n)APPROVAL REQUIRED:[ \t]*([^\n]{1,600})$/)?.[1]?.trim();
+}
+
+export function approvalFor(job: Job) {
+  if (job.status !== "waiting" || job.pending || (job.owner && job.owner !== "vps")) return;
+  return approvalRequest(job.turns.at(-1)?.result);
+}
+
+export function liveChats(jobs = listJobs(), all = false): LiveChat[] {
+  const queued = jobs.filter(j => j.status === "queued").sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt));
+  let recent = 0;
   const dayAgo = new Date(Date.now() - 36 * 3600_000).toISOString();
-  return listJobs()
-    .filter((j) => ["running", "queued", "preparing"].includes(j.status) || ((j.status === "waiting" || j.status === "failed") && (j.updatedAt ?? "") >= dayAgo))
+  return jobs
+    .filter((j) => ["running", "queued", "preparing"].includes(j.status) || !!approvalFor(j) || (all && recent++ < 25) || ((j.status === "waiting" || j.status === "failed") && (j.updatedAt ?? "") >= dayAgo))
     .map((j) => {
       const log = readLog(j.id, 600) as LogLike[];
       const p = parseProgress(log);
@@ -54,9 +70,14 @@ export function liveChats(): LiveChat[] {
         phase: p.phase,
         steps: p.steps.map((s) => ({ n: s.n, title: s.title, status: s.status })),
         files: p.files.length,
+        paths: p.files.slice(-8),
+        approval: approvalFor(j),
+        interrupted: j.status==="failed" && !!j.error?.includes("runner restart"),
+        canControl: !j.owner || j.owner==="vps",
+        queue: j.status==="queued" ? queued.filter(q=>q.agent===j.agent).indexOf(j)+1 : undefined,
         commands: p.commands,
         startedAt: p.startedAt,
-        last: lastText ? `${lastText.kind === "tool" ? "→ " : ""}${oneLine(lastText.text ?? "")}` : "",
+        last: j.status==="failed" && j.error ? oneLine(j.error) : lastText ? `${lastText.kind === "tool" ? "→ " : ""}${oneLine(lastText.text ?? "")}` : "",
         pr: j.prUrl,
       };
     })

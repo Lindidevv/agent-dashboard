@@ -1,3 +1,5 @@
+import { STOP, tokens, search as rank } from "./memory-search";
+export {tokens};
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,7 +34,7 @@ export const SOURCE_KINDS: SourceKind[] = ["capture", "web", "chat", "pcchat", "
 const zero = (): Record<SourceKind, number> => Object.fromEntries(SOURCE_KINDS.map((k) => [k, 0])) as Record<SourceKind, number>;
 
 type Doc = { id: string; kind: SourceKind; title: string; href?: string; at: string; text: string; group?: string; tags?: string[]; people?: string[]; parent?: string; edge?: "transcript"; start?: number; end?: number };
-type Chunk = { doc: Doc; text: string; tf: Map<string, number>; len: number };
+export type Chunk = { doc: Doc; text: string; tf: Map<string, number>; len: number };
 
 export type Source = { n: number; kind: SourceKind; title: string; href?: string; at: string; snippet: string };
 export type MemoryAnswer = { answer: string; sources: Source[] };
@@ -80,19 +82,6 @@ export function captureMemory(text: string): { ok: true; file: string } | { ok: 
     return { ok: false, error: `The vault isn't writable: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
-
-const STOP = new Set(
-  "the a an and or of to in on for is are was were be it this that with as at by from i you we my me what when where who how why did do does not no yes can could should would will about into than then there their them they have has had our your just also but if so all any some one two dhe e te të në per për me se si qe që nje një ka ishte jane janë nuk po do".split(" "),
-);
-
-// Diacritics folded so "ë"/"e" and "ç"/"c" match — notes mix Albanian with and without them.
-export const tokens = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((t) => t.length > 1 && !STOP.has(t));
 
 function walk(dir: string, out: string[] = []): string[] {
   let entries: fs.Dirent[] = [];
@@ -422,7 +411,7 @@ function chunk(doc: Doc): Chunk[] {
   });
 }
 
-type Index = { at: number; stamp: string; docs: Doc[]; chunks: Chunk[]; df: Map<string, number>; avg: number; graph?: { entities: GraphEntity[]; links: Map<string, number[]> } };
+export type Index = { at: number; stamp: string; docs: Doc[]; chunks: Chunk[]; df: Map<string, number>; avg: number; graph?: { entities: GraphEntity[]; links: Map<string, number[]> } };
 
 // The runner files captures and fetches mail in another process; their files' mtimes tell this
 // one to rebuild without waiting out the 10 minutes.
@@ -492,37 +481,7 @@ export const enabledSources = (): Record<SourceKind, boolean> => {
   return Object.fromEntries(SOURCE_KINDS.map((k) => [k, t[k] !== false])) as Record<SourceKind, boolean>;
 };
 
-function search(ix: Index, q: string, k: number): Chunk[] {
-  const qt = [...new Set(tokens(q))];
-  if (!qt.length) return [];
-  const on = enabledSources();
-  const N = ix.chunks.length;
-  const scored = ix.chunks
-    .filter((c) => on[c.doc.kind])
-    .map((c) => {
-      let s = 0;
-      for (const t of qt) {
-        const f = c.tf.get(t);
-        if (!f) continue;
-        const idf = Math.log(1 + (N - (ix.df.get(t) ?? 0) + 0.5) / ((ix.df.get(t) ?? 0) + 0.5));
-        s += (idf * f * 2.2) / (f + 1.2 * (0.25 + (0.75 * c.len) / ix.avg));
-      }
-      return { c, s };
-    })
-    .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s);
-  // At most two chunks per document, so one long note can't crowd out everything else.
-  const per = new Map<string, number>();
-  const out: Chunk[] = [];
-  for (const { c } of scored) {
-    const n = per.get(c.doc.id) ?? 0;
-    if (n >= 2) continue;
-    per.set(c.doc.id, n + 1);
-    out.push(c);
-    if (out.length >= k) break;
-  }
-  return out;
-}
+const search = (ix: Index, q: string, k: number) => rank(ix,q,k,enabledSources());
 
 // The best few passages for a query, without an answer — so the planner, the Buddy and the morning
 // push can cite what Lind has actually said before (v5.2).

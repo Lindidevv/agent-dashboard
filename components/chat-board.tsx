@@ -1,5 +1,6 @@
 "use client";
 
+import { useFleet, Freshness } from "./use-live";
 import { ArrowRight, Check, FilePen, GitPullRequest, LoaderCircle, MessageCircleReply, SquareTerminal, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -19,29 +20,21 @@ function elapsed(since: string | undefined, now: number) {
 }
 
 export function ChatBoard({ initial }: { initial: LiveChat[] }) {
-  const [chats, setChats] = useState(initial);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    let alive = true;
-    const poll = async () => {
-      const r = await fetch("/api/chats/live", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-      if (alive && r?.chats) setChats(r.chats);
-    };
-    const a = setInterval(() => !document.hidden && void poll(), 4000);
-    const b = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      alive = false;
-      clearInterval(a);
-      clearInterval(b);
-    };
-  }, []);
+  const live = useFleet();
+  const chats = live.data?.chats ?? initial;
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    const timer=setInterval(()=>{if(!document.hidden)setNow(Date.now());},1000);
+    return ()=>clearInterval(timer);
+  },[]);
 
   const working = chats.filter((c) => c.status === "running" || c.status === "queued" || c.status === "preparing");
-  const yours = chats.filter((c) => c.status === "waiting" || c.status === "failed");
-  if (!working.length && !yours.length) return null;
+  const yours = chats.filter(c => c.approval || (["waiting","failed"].includes(c.status) && Date.parse(c.updatedAt)>=now-36*3600_000));
+  if (!working.length && !yours.length) return live.stale?<Freshness live={live}/>:null;
 
   return (
     <div className="mb-6 flex flex-col gap-5">
+      <Freshness live={live}/>
       {working.length > 0 && (
         <section aria-label="Working now">
           <p className="hud-label mb-2 flex items-center gap-2 px-1">

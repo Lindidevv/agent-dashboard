@@ -1,3 +1,4 @@
+import os
 import contextlib
 import importlib.util
 import io
@@ -12,6 +13,7 @@ spec.loader.exec_module(module)
 
 
 class TokenTest(unittest.TestCase):
+    @unittest.skipUnless(os.name=="posix","requires POSIX ownership and permissions")
     def test_private_idempotent_provisioning_preserves_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             env = Path(directory) / "env"

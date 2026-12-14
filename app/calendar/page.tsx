@@ -40,8 +40,8 @@ function zoned(day: string, hhmm: string, tz: string): string {
 }
 
 
-async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_error?: string; replan?: string; autopilot?: string }> }) {
-  const { ticktick_error, replan, autopilot } = await searchParams;
+async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: string; ticktick_error?: string; replan?: string; autopilot?: string }> }) {
+  const { task, ticktick_error, replan, autopilot } = await searchParams;
   const t = await today();
   const host = (await headers()).get("x-forwarded-host");
   const callback = `${host ? `https://${host}` : "https://agents.383ks.com"}/api/ticktick/callback`;
@@ -55,6 +55,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
   const schedule = t.events.filter((e) => !e.planned);
   const timed = schedule.filter((e) => !e.allDay);
   const next = timed.find((e) => new Date(e.end).getTime() > now);
+  const selectedTask = task ? listTodos().find(item=>item.id===task) : undefined;
   const tasks = agendaTasks(t.today, t.todos);
   const open = tasks.length;
   const missed = owed(t.today);
@@ -159,8 +160,8 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ ticktick_er
             <OwedGate owed={missed} today={t.today} />
           </Fold>
         )}
-        <Fold label="All tasks: edit, schedule, later days">
-          <TodoBoard lists={t.todos} goals={t.goals.map((g) => ({ id: g.id, title: g.title }))} day={t.today} tomorrow={addDays(t.today, 1)} />
+        <Fold open={!!selectedTask} label="All tasks: edit, schedule, later days">
+          <TodoBoard key={selectedTask?.id} selected={selectedTask} lists={t.todos} goals={t.goals.map((g) => ({ id: g.id, title: g.title }))} day={t.today} tomorrow={addDays(t.today, 1)} />
         </Fold>
         {t.tomorrow.length > 0 && (
           <Fold label={`Tomorrow on the calendar (${t.tomorrow.length})`}>

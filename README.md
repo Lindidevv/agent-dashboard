@@ -35,7 +35,7 @@ work on another repo, add it there **and** grant it on the fine-grained `GITHUB_
 Pull requests: write) — the token can read every public repo, so visibility alone proves nothing. Repo-specific rules for
 the brief live in `lib/config.ts` (`REPO_NOTES`).
 
-The Learning dashboard is [`Lind-hack/learning-lab`](https://github.com/Lind-hack/learning-lab).
+The Learning dashboard is [`Lindidevv/learning-lab`](https://github.com/Lindidevv/learning-lab).
 It is explicitly included by the picker alongside the existing env allowlist, still filtered by
 GitHub token access. Setup includes it alongside `383lajme` and `agent-dashboard`. The next `deploy/update.sh` run
 adds it to an existing `AGENT_REPOS` list, preserving other entries (an unset or empty list
@@ -74,7 +74,7 @@ concrete delivery blockers such as missing permissions or failing checks instead
 
 ```bash
 bash deploy/setup.sh     # once
-bash deploy/update.sh    # pull main, build, restart both services
+bash deploy/update.sh    # stage main, verify, drain active turns and switch
 journalctl -u agent-dashboard-runner -f
 ```
 
@@ -139,7 +139,7 @@ cancelled. `GROQ_VOICE_MODEL` overrides the primary voice model. `Server-Timing`
 reports transcription, brain, speech and total server time. This batch pipeline does not guarantee
 subsecond replies; provider latency, network and local Albanian inference still affect the wait.
 
-Voice regression checks: `node --import tsx --test deploy/*.test.ts deploy/*.test.mjs`,
+Regression checks: `npm test`,
 then `npm run typecheck` and `npm run build`. A phone check is still needed for microphone
 permissions, Bluetooth routing, iOS playback restrictions, and perceived Albanian pronunciation.
 

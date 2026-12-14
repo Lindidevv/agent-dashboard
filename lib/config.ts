@@ -9,32 +9,33 @@ function env(name: string, fallback?: string): string {
 export const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
 export const WORK_DIR = process.env.WORK_DIR ?? path.join(DATA_DIR, "work");
 
-// A repo is its GitHub full name ("Lind-hack/383lajme"). Which repos exist is decided by the
+// A repo is its GitHub full name ("Lindidevv/383lajme"). Which repos exist is decided by the
 // AGENT_REPOS allowlist, filtered by GitHub token visibility (lib/github.ts).
 export type RepoKey = string;
 
 // Extra rules for specific repos, added to the agent's brief.
 const REPO_NOTES: Record<string, string> = {
-  "Lind-hack/383lajme":
+  "Lindidevv/383lajme":
     "383lajme is the live Kosovo news site. main deploys to production on Railway automatically. Follow Lind's delivery preference in the brief, verify before publishing, and read CLAUDE.md and AGENTS.md first.",
-  "Lind-hack/agent-dashboard": "This is the agent dashboard itself (Next.js 16 + runner). Read README.md first.",
-  "Lind-hack/learning-lab": "This is Lind's daily computer-science Learning Lab. Read README.md and any CLAUDE.md / AGENTS.md first. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.",
+  "Lindidevv/agent-dashboard": "This is the agent dashboard itself (Next.js 16 + runner). Read README.md first.",
+  "Lindidevv/learning-lab": "This is Lind's daily computer-science Learning Lab. Read README.md and any CLAUDE.md / AGENTS.md first. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.",
 };
 
+export const canonicalRepo = (name: string) => name.replace(/^Lind-hack\/(383lajme|agent-dashboard|learning-lab)$/i, "Lindidevv/$1");
 export const repoNotes = (repo: RepoKey) =>
-  REPO_NOTES[repo] ?? "Read the repo's CLAUDE.md / AGENTS.md / README first and follow them. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.";
+  REPO_NOTES[canonicalRepo(repo)] ?? "Read the repo's CLAUDE.md / AGENTS.md / README first and follow them. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.";
 
 // Linear labels carry the short name (repo:383lajme). Older issues used these aliases.
 const REPO_ALIASES: Record<string, RepoKey> = {
-  "383": "Lind-hack/383lajme",
-  "agent-dashboard": "Lind-hack/agent-dashboard",
+  "383": "Lindidevv/383lajme",
+  "agent-dashboard": "Lindidevv/agent-dashboard",
 };
-export const GITHUB_OWNER = process.env.GITHUB_OWNER ?? "Lind-hack";
+export const GITHUB_OWNER = process.env.GITHUB_OWNER ?? "Lindidevv";
 
 export function repoFromLabel(name: string): RepoKey | null {
   if (!name.startsWith("repo:")) return null;
   const short = name.slice(5);
-  return REPO_ALIASES[short] ?? (short.includes("/") ? short : `${GITHUB_OWNER}/${short}`);
+  return canonicalRepo(REPO_ALIASES[short] ?? (short.includes("/") ? short : `${GITHUB_OWNER}/${short}`));
 }
 
 export const repoShort = (repo: RepoKey) => repo.split("/").pop() ?? repo;

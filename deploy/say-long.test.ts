@@ -7,6 +7,7 @@ import { test } from "node:test";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "say-long-test-"));
 process.env.MEMORY_VAULT_DIR = path.join(process.env.DATA_DIR, "no-vault");
 process.env.DASHBOARD_TZ = "UTC";
+process.env.SOL_ENABLED = "0";
 process.env.GROQ_API_KEY = "test";
 delete process.env.NVIDIA_API_KEY;
 delete process.env.GEMINI_API_KEY;

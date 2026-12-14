@@ -1,3 +1,5 @@
+import { ControlCenter } from "@/components/control-center";
+import { controlSnapshot } from "@/lib/control";
 import { ArrowRight, CheckCircle2, CircleAlert, Clock, Cpu, MessageSquare } from "lucide-react";
 import Link from "next/link";
 import { AgentLogo } from "@/components/agent-logo";
@@ -48,12 +50,15 @@ async function AgentsPage() {
         }
       />
 
+      <ControlCenter initial={controlSnapshot()} />
+      <SectionTitle>Agent profiles · at page load</SectionTitle>
       <div className="stagger grid gap-4 md:grid-cols-2">
         {statuses.map((s) => {
           const mine = jobs.filter((j) => j.agent === s.agent);
           const live = mine.find((j) => j.status === "running");
           const week = mine.filter((j) => j.createdAt >= weekAgo);
-          const ok = week.filter((j) => j.status !== "failed").length;
+          const finished = mine.flatMap(j=>j.turns).filter(t=>t.endedAt && t.endedAt >= weekAgo);
+          const ok = finished.filter(t=>t.ok===true).length;
           const p = live ? parseProgress(readLog(live.id, 600) as LogLike[]) : null;
           const done = p?.steps.filter((x) => x.status === "done").length ?? 0;
           const color = AGENT_META[s.agent].color;
@@ -102,7 +107,7 @@ async function AgentsPage() {
 
               <div className="relative mt-4 grid grid-cols-3 gap-3">
                 <Mini icon={MessageSquare} label="This week" value={week.length} />
-                <Mini icon={week.length && ok === week.length ? CheckCircle2 : CircleAlert} label="Succeeded" value={week.length ? Math.round((ok / week.length) * 100) : null} suffix="%" />
+                <Mini icon={finished.length && ok === finished.length ? CheckCircle2 : CircleAlert} label="Succeeded" value={finished.length ? Math.round((ok / finished.length) * 100) : null} suffix="%" />
                 <Mini icon={Clock} label={u ? "Week used" : "Plan"} value={u?.week?.usedPct ?? null} suffix="%" fallback={u ? "—" : "free"} />
               </div>
               {u?.week?.usedPct != null && (

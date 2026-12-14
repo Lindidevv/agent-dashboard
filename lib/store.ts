@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { GroupKind } from "./agents";
-import { DATA_DIR, repoFromLabel, type AgentKey, type RepoKey } from "./config";
+import { canonicalRepo, DATA_DIR, repoFromLabel, type AgentKey, type RepoKey } from "./config";
 import { isOwner } from "./tenant";
 
 // One JSON file per job plus an NDJSON log per job. Personal scale — no database needed.
@@ -36,6 +36,7 @@ export type Turn = {
   ok?: boolean;
   result?: string;
   costUsd?: number;
+  decision?: "approve" | "decline";
 };
 
 // Ask-all fans one prompt out to several agents; a relay chains plan → build → review.
@@ -90,7 +91,7 @@ export function readJob(id: string): Job | null {
       ...(raw as Job),
       agent: raw?.agent ?? "claude",
       // Early jobs stored "383" / "agent-dashboard" instead of the GitHub full name.
-      repo: repo.includes("/") ? repo : (repoFromLabel(`repo:${repo}`) ?? repo),
+      repo: repo.includes("/") ? canonicalRepo(repo) : (repoFromLabel(`repo:${repo}`) ?? repo),
       turns: raw?.turns ?? [],
       seenCommentIds: raw?.seenCommentIds ?? [],
     };
@@ -101,10 +102,27 @@ export function readJob(id: string): Job | null {
 
 export function writeJob(job: Job) {
   ensureDirs();
-  job.updatedAt = new Date().toISOString();
+  job.updatedAt = new Date(Math.max(Date.now(), (Date.parse(job.updatedAt) || 0) + 1)).toISOString();
   const file = jobFile(job.id);
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(job, null, 2));
   fs.renameSync(`${file}.tmp`, file);
+}
+
+// Reuse immutable snapshots between dashboard polls. Runner callers get their own copies.
+const jobCache = new Map<string,{stamp:string;job:Job}>();
+function cachedJob(file:string) {
+  try {
+    const st=fs.statSync(path.join(jobsDir,file),{bigint:true});
+    const stamp=[st.ino,st.size,st.mtimeNs,st.ctimeNs].join(":");
+    const cached=jobCache.get(file);
+    if(cached?.stamp===stamp) return structuredClone(cached.job);
+    const job=readJob(file.slice(0,-5));
+    if(job){
+      if(jobCache.size>=500) jobCache.delete(jobCache.keys().next().value!);
+      jobCache.set(file,{stamp,job:structuredClone(job)});
+    }
+    return job;
+  }catch{return null;}
 }
 
 export function listJobs(): Job[] {
@@ -113,7 +131,7 @@ export function listJobs(): Job[] {
   return fs
     .readdirSync(jobsDir)
     .filter((f) => f.endsWith(".json"))
-    .map((f) => readJob(f.slice(0, -5)))
+    .map(cachedJob)
     .filter((j): j is Job => j !== null)
     .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
 }
@@ -123,20 +141,37 @@ export function appendLog(id: string, event: unknown) {
   fs.appendFileSync(logFile(id), JSON.stringify({ t: new Date().toISOString(), ...(event as object) }) + "\n");
 }
 
+// Keep a bounded cache of immutable log tails. A partial record is retried on the next append.
+const tails = new Map<string, { stamp: string; entries: Record<string, unknown>[] }>();
 export function readLog(id: string, maxLines = 400): Record<string, unknown>[] {
-  if (!isOwner()) return [];
+  if (!isOwner() || maxLines <= 0) return [];
+  const file = logFile(id);
   try {
-    const lines = fs.readFileSync(logFile(id), "utf8").trim().split("\n");
-    return lines.slice(-maxLines).flatMap((l) => {
-      try {
-        return [JSON.parse(l)];
-      } catch {
-        return [];
+    const stat = fs.statSync(file, { bigint: true });
+    const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const cached = tails.get(file);
+    if (cached?.stamp === stamp && maxLines <= 600) return cached.entries.slice(-maxLines);
+    const size = Number(stat.size);
+    const start = Math.max(0, size - 1024 * 1024);
+    const buf = Buffer.alloc(size - start);
+    const fd = fs.openSync(file, "r");
+    let n = 0;
+    try {
+      while (n < buf.length) {
+        const count = fs.readSync(fd, buf, n, buf.length - n, start + n);
+        if (!count) break;
+        n += count;
       }
+    } finally { fs.closeSync(fd); }
+    const lines = buf.toString("utf8", 0, n).split("\n");
+    if (start) lines.shift();
+    const entries = lines.filter(Boolean).slice(-Math.max(600,maxLines)).flatMap(line => {
+      try { return [JSON.parse(line)]; } catch { return []; }
     });
-  } catch {
-    return [];
-  }
+    if (tails.size >= 32) tails.delete(tails.keys().next().value!);
+    tails.set(file, {stamp, entries: entries.slice(-600)});
+    return entries.slice(-maxLines);
+  } catch { return []; }
 }
 
 // Only the runner writes job files. The web app drops requests into an inbox the runner drains,
@@ -155,7 +190,7 @@ export type NewChat = {
 
 export type InboxItem = (
   | { kind: "create"; chat: NewChat } // a chat not tracked in Linear
-  | { kind: "reply"; jobId: string; prompt: string; skills?: string[] }
+  | { kind: "reply"; decision?: "approve" | "decline"; jobId: string; prompt: string; skills?: string[] }
   | { kind: "cancel"; jobId: string }
   | { kind: "archive"; jobId: string } // a finished chat: close it and free its worktree
   | { kind: "return"; jobId: string } // take-back: freeze a hand-off and export it for the PC
@@ -165,48 +200,21 @@ export type InboxItem = (
   | { kind: "room-cancel"; roomId: string }
   | { kind: "sync" }
   | { kind: "skill-install"; url: string } // Settings: install skills from a GitHub URL
-) & { eventId?: string }; // sync = poll Linear / look for new hand-offs now
+) & { eventId?: string; revision?: string }; // sync = poll Linear / look for new hand-offs now
 
-const inboxDir = path.join(DATA_DIR, "inbox");
-const claimedDir = path.join(inboxDir, "claimed");
-
-export function pushInbox(item: InboxItem) {
-  if (!isOwner()) throw new Error("Coding agents are only available on the owner's account");
-  fs.mkdirSync(inboxDir, { recursive: true });
-  const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
-  fs.writeFileSync(path.join(inboxDir, `${name}.tmp`), JSON.stringify({ ...item, eventId: item.eventId ?? name.slice(0, -5) }));
-  fs.renameSync(path.join(inboxDir, `${name}.tmp`), path.join(inboxDir, name));
-}
-
-// Claim, then acknowledge: items move to inbox/claimed/ and are deleted only after the runner has
-// applied them, so a crash mid-way replays them on the next start (job.seenEvents stops doubles).
-export function claimInbox(): { item: InboxItem; ack: () => void }[] {
-  fs.mkdirSync(claimedDir, { recursive: true });
-  for (const f of fs.readdirSync(inboxDir).filter((f) => f.endsWith(".json"))) {
-    fs.renameSync(path.join(inboxDir, f), path.join(claimedDir, f));
-  }
-  const out: { item: InboxItem; ack: () => void }[] = [];
-  for (const f of fs.readdirSync(claimedDir).filter((f) => f.endsWith(".json")).sort()) {
-    const file = path.join(claimedDir, f);
-    const ack = () => fs.rmSync(file, { force: true });
-    try {
-      out.push({ item: JSON.parse(fs.readFileSync(file, "utf8")), ack });
-    } catch {
-      ack(); // unreadable item — drop it rather than loop on it forever
-    }
-  }
-  return out;
-}
+export { pushInbox, claimInbox, failedRequests, retryRequest } from "./runner-inbox";
 
 // Runner liveness, shown on the dashboard.
 const heartbeatFile = () => path.join(DATA_DIR, "runner-heartbeat.json");
 
-export function writeHeartbeat(info: { active: string[] }) {
+type Heartbeat = { active: string[]; draining?: boolean; drained?: string; pid?: number; rssMiB?: Record<string,number> };
+export function writeHeartbeat(info: Heartbeat) {
   ensureDirs();
-  fs.writeFileSync(heartbeatFile(), JSON.stringify({ at: new Date().toISOString(), ...info }));
+  fs.writeFileSync(heartbeatFile()+".tmp", JSON.stringify({ at: new Date().toISOString(), ...info }));
+  fs.renameSync(heartbeatFile()+".tmp",heartbeatFile());
 }
 
-export function readHeartbeat(): { at?: string; active?: string[] } {
+export function readHeartbeat(): Partial<Heartbeat> & { at?:string } {
   try {
     return JSON.parse(fs.readFileSync(heartbeatFile(), "utf8")) ?? {};
   } catch {

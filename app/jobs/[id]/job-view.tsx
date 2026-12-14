@@ -1,4 +1,5 @@
 "use client";
+import { useLive, Freshness } from "@/components/use-live";
 
 import { Archive, ArrowDown, ArrowUpRight, Check, ChevronDown, Copy, FilePen, FileText, GitBranch, Globe, Play, Plug, Search, Square, SquareTerminal, Volume2, VolumeX, Wrench } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -210,29 +211,20 @@ export function JobView({ initialJob, initialLog }: { initialJob: Job; initialLo
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    bottom.current?.scrollIntoView();
-    let stop = false;
-    async function poll() {
-      const res = await fetch(`/api/jobs/${initialJob.id}`, { cache: "no-store" }).catch(() => null);
-      if (res?.ok && !stop) {
-        const body = (await res.json()) as { job: Job; log: LogEvent[] };
-        setJob(body.job);
-        setLog((prev) => {
-          const n = newEvents(prev, body.log);
-          if (!n && body.log.length === prev.length) return prev;
-          arrived.current = n ? body.log.slice(-n) : [];
-          setDropped((d) => d + Math.max(0, prev.length + n - body.log.length));
-          return body.log;
-        });
-      }
-    }
-    const id = setInterval(() => !document.hidden && void poll(), 2500);
-    return () => {
-      stop = true;
-      clearInterval(id);
-    };
-  }, [initialJob.id]);
+  const live = useLive<{job:Job;log:LogEvent[]}>(`/api/jobs/${initialJob.id}`,2500);
+  useEffect(()=>{ bottom.current?.scrollIntoView(); },[initialJob.id]);
+  useEffect(()=>{
+    const body=live.data;
+    if(!body?.job || !Array.isArray(body.log)) return;
+    setJob(body.job);
+    setLog(prev=>{
+      const n = newEvents(prev, body.log);
+      if (!n && body.log.length === prev.length) return prev;
+      arrived.current=n?body.log.slice(-n):[];
+      setDropped(d=>d+Math.max(0,prev.length+n-body.log.length));
+      return body.log;
+    });
+  },[live.data]);
 
   // New events (a tool step folded into the last chip counts too): follow them if you're at the
   // bottom, otherwise count them; and read new answers aloud in the agent's voice when that's on.
@@ -438,7 +430,8 @@ export function JobView({ initialJob, initialLog }: { initialJob: Job; initialLo
         </button>
       )}
 
-      <ReplyBar
+      {live.stale && <div className="fixed top-16 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-bg-raised px-4"><Freshness live={live}/></div>}
+      <ReplyBar draftKey={`agent-reply-${job.id}`}
         placeholder={
           job.owner === "pc" ? "Back on the PC" : job.owner === "returning" ? "Returning to the PC" : job.status === "closed" ? (job.issueId ? "Issue is closed in Linear" : "Chat archived") : `Message ${agentName}…`
         }

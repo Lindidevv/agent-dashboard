@@ -1,4 +1,5 @@
 "use client";
+import {useDraft} from "./use-draft";
 
 import { Check, GitBranch, LoaderCircle, Mic, NotebookPen, SendHorizontal, Square } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -42,7 +43,7 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
   const [repo, setRepo] = useRemembered<string>("ad.repo", "");
   const [linear, setLinear] = useRemembered<"1" | "0">("ad.linear", "0");
   const [repos, setRepos] = useState<Repo[]>([]);
-  const [text, setText] = useState("");
+  const [text,setText]=useDraft("agent-new-chat");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [remember, setRemember] = useState<"" | "saving" | "saved">("");
@@ -59,7 +60,8 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
   }, []);
 
   // Fall back to the first repo when nothing (or a repo the token lost) is remembered.
-  const selectedRepo = repos.some((r) => r.name === repo) ? repo : (repos[0]?.name ?? "");
+  const remembered = repo.replace(/^Lind-hack\//i,"Lindidevv/");
+  const selectedRepo = repos.find(r=>r.name===remembered)?.name ?? (repo ? "" : repos[0]?.name ?? "");
   const tracked = agent === "codex-cloud" || linear === "1";
   // Skills run in VPS chats; a Linear issue is drafted from the words instead.
   const box = useRef<HTMLTextAreaElement>(null);
@@ -73,6 +75,7 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
   async function send(audio?: Blob) {
     setBusy(true);
     setError("");
+    if(repo && !selectedRepo && agent!=="hermes"){setBusy(false);return setError("Select an available repository before sending.");}
     const form = new FormData();
     form.set("agent", agent);
     form.set("repo", selectedRepo);
@@ -91,6 +94,8 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
       setBusy(false);
       return setError(`${body.id}: ${body.note}`);
     }
+    setText("");
+    try { sessionStorage.removeItem("agent-new-chat"); } catch {}
     onStarted?.();
     router.push(body.href);
   }
@@ -146,6 +151,7 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
             onChange={(e) => setRepo(e.target.value)}
             className="w-full appearance-none rounded-xl border border-line bg-white/[0.02] py-2.5 pl-9 pr-3 text-sm outline-none transition-colors focus:border-line-hi"
           >
+            {repos.length>0 && !selectedRepo && <option value="">Choose a repository</option>}
             {repos.length === 0 && <option value="">Loading repos…</option>}
             {repos.map((r) => (
               <option key={r.name} value={r.name}>

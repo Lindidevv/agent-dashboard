@@ -10,7 +10,7 @@ test("Learning Lab joins configured repos while unrelated and archived repos sta
   t.mock.method(Date, "now", () => now);
   const available = [
     { full_name: "Other/allowed", default_branch: "develop" },
-    { full_name: "Lind-hack/learning-lab", default_branch: "main" },
+    { id: 1351453038, full_name: "Lind-hack/learning-lab", default_branch: "main" },
     { full_name: "Other/unlisted", default_branch: "main" },
     { full_name: "Other/archived", archived: true },
   ];

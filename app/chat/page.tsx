@@ -29,11 +29,12 @@ function pill(status: string) {
   return { tone: "neutral" as const, label: status };
 }
 
-async function ChatsPage({ searchParams }: { searchParams: Promise<{ f?: string }> }) {
+async function ChatsPage({ searchParams }: { searchParams: Promise<{ f?: string; repo?:string }> }) {
   const raw = (await searchParams)?.f ?? "open";
   const f: Filter = (["open", "turn", "claude", "codex", "cloud", "archived"] as const).includes(raw as Filter) ? (raw as Filter) : "open";
-  const jobs = listJobs();
-  const cloud = await agentIssues("codex-cloud", 30).catch(() => []);
+  const selection=(await searchParams).repo;
+  const jobs = listJobs().filter(j=>!selection || j.repo===selection);
+  const cloud = selection ? [] : await agentIssues("codex-cloud", 30).catch(() => []);
 
   const rows: Row[] = [
     ...jobs.map((j) => ({ id: j.id, href: `/jobs/${j.id}`, title: j.title, agent: j.agent as TaskAgent, repo: repoShort(j.repo), status: j.status, at: j.updatedAt, pr: j.prUrl })),
@@ -72,7 +73,7 @@ async function ChatsPage({ searchParams }: { searchParams: Promise<{ f?: string 
           </Link>
         }
       />
-      <ChatBoard initial={liveChats()} />
+      {selection ? <Link href="/chat" className="text-hud">Showing {selection} · Clear filter</Link> : <ChatBoard initial={liveChats()} />}
       <Segmented
         label="Filter chats"
         current={f}
@@ -83,7 +84,7 @@ async function ChatsPage({ searchParams }: { searchParams: Promise<{ f?: string 
           { key: "codex", label: "Codex", href: "/chat?f=codex" },
           { key: "cloud", label: "Codex cloud", href: "/chat?f=cloud" },
           { key: "archived", label: "Archived", href: "/chat?f=archived" },
-        ]}
+        ].map(item=>selection ? {...item,href:item.href+(item.href.includes("?")?"&":"?")+"repo="+encodeURIComponent(selection)}:item)}
       />
       <Panel className="overflow-hidden">
         {shown.length === 0 ? (

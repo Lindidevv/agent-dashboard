@@ -1,3 +1,5 @@
+import { approvalFor } from "@/lib/chat-live";
+import { listJobs } from "@/lib/store";
 import { Bot, Cpu, GitPullRequest, Inbox as InboxIcon, Layers } from "lucide-react";
 import Link from "next/link";
 import { InboxList, MarkAllDone } from "@/components/inbox-list";
@@ -24,6 +26,7 @@ const GROUPS = {
 type Group = keyof typeof GROUPS;
 
 async function InboxPage({ searchParams }: { searchParams: Promise<{ k?: string }> }) {
+  const approvals=listJobs().filter(j=>approvalFor(j)).length;
   const raw = (await searchParams)?.k ?? "all";
   const items = await inboxItems().catch(() => [] as InboxItem[]);
   const connected = mailConnected();
@@ -73,6 +76,7 @@ async function InboxPage({ searchParams }: { searchParams: Promise<{ k?: string 
         right={!isMail && shown.length > 0 ? <MarkAllDone keys={shown.map((i) => i.key)} /> : undefined}
       />
 
+      {approvals>0&&<Link href="/agents" className="panel mb-4 flex min-h-12 items-center px-4 text-warn">Review pending approvals ({approvals}) →</Link>}
       <SortHero newToday={newToday} unsorted={unsorted} stats={readSortStats()} connected={connected} />
 
       <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
