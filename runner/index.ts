@@ -1,3 +1,4 @@
+import { Startup } from "./recovery";
 import { approvalRequest } from "../lib/chat-live";
 import { Lanes } from "./lanes";
 import { roomBusy } from "./room";
@@ -10,7 +11,7 @@ import { repoBase } from "../lib/github";
 import { agentIssues, comment, issueComments, moveToStateType, type LinearIssue } from "../lib/linear";
 import { recordClaudeUsage } from "../lib/usage";
 import { pendingImports, releaseReservation } from "../lib/handoff";
-import { appendLog, claimInbox, listJobs, writeHeartbeat, writeJob, type Job, type NewChat, type Turn } from "../lib/store";
+import { appendLog, claimInbox, writeHeartbeat, writeJob, type Job, type NewChat, type Turn } from "../lib/store";
 import { killTree, runAgent } from "./agents";
 import { brainTick } from "./brain";
 import { coachTick } from "./coach";
@@ -104,7 +105,8 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stoppi
 const TICK_MS = 3_000;
 const SYNC_MS = 30_000;
 
-const jobs = new Map<string, Job>(listJobs().map((j) => [j.id, j]));
+const jobs = new Map<string, Job>();
+const startup = new Startup();
 const active = new Map<AgentKey, { id: string; child?: ChildProcess }>();
 let lastSync = 0;
 // Idle chats' checkouts give back their node_modules/.next hourly (runner/git.ts sweepWorktrees).
@@ -118,18 +120,6 @@ const save = (job: Job) => {
   jobs.set(job.id, job);
 };
 const isActive = (job: Job) => active.get(job.agent)?.id === job.id;
-
-// Jobs that were mid-turn when the runner last stopped are not replayed (the agent may already have
-// acted): they're marked interrupted and show up in the Inbox for Lind to resend.
-for (const job of jobs.values()) {
-  if (job.status === "running") {
-    const last = job.turns.at(-1);
-    if (last && !last.endedAt) Object.assign(last, { endedAt: new Date().toISOString(), ok: false, result: "Interrupted by a runner restart." });
-    job.status = "failed";
-    job.error = "Interrupted by a runner restart — send your message again to continue.";
-    save(job);
-  }
-}
 
 function repoOf(issue: LinearIssue) {
   for (const l of issue.labels?.nodes ?? []) {
@@ -225,6 +215,7 @@ async function sync() {
 
 async function createChat(chat: NewChat) {
   if (jobs.has(chat.id)) return;
+  if (startup.missing.has(chat.id)) throw new Error("Recovering previous job");
   const now = new Date().toISOString();
   const job: Job = {
     id: chat.id,
@@ -301,9 +292,18 @@ async function handleInbox() {
           throw error;
         }
       };
+      let applied=false;
       const seen = (j: Job) => {
+        applied=true;
         if (item.eventId) j.seenEvents = [...(j.seenEvents ?? []), item.eventId].slice(-200);
       };
+      if (item.kind === "resume-saved" && job.status==="failed" && job.pending && !isActive(job) && (!job.owner || job.owner==="vps")) {
+        job.pending={...job.pending,recovered:true};
+        job.status="queued";
+        job.error=undefined;
+        seen(job);
+        persist(job);
+      }
       if (item.kind === "cancel") {
         const interrupted=job.turns.at(-1);
         if(interrupted && !interrupted.endedAt) job.turns=[...job.turns.slice(0,-1),{...interrupted,endedAt:new Date().toISOString(),ok:false,result:"Stopped by user"}];
@@ -347,6 +347,14 @@ async function handleInbox() {
         appendLog(job.id, { kind: "turn", text: "Back on the PC — continue there with claude --resume." });
         if (job.repo) lanes.start("cleanup:"+job.id, async () => { await removeWorktree(job.repo,job.id); });
       }
+      if (item.kind==="reply" && item.decision==="decline" && job.status==="waiting" && !job.pending) {
+        job.declinedAt=job.turns.length;
+        seen(job);
+        persist(job);
+        appendLog(job.id,{kind:"text",text:"Request declined. No new turn started."});
+        ack();
+        continue;
+      }
       const hasReply = item.kind === "reply" && (!!item.prompt.trim() || !!item.skills?.length);
       if (hasReply && job.status==="closed") {
         appendLog(job.id,{kind:"error",text:"Chat closed before the message arrived."});
@@ -369,6 +377,11 @@ async function handleInbox() {
         if (!isActive(job) && job.status !== "preparing") job.status = "queued";
         seen(job);
         persist(job);
+      }
+      if (!applied) {
+        appendLog(job.id,{kind:"error",text:"Could not apply " + item.kind + " while the job is " + job.status + ". Retrying."});
+        retry();
+        continue;
       }
       ack();
     } catch (error) {
@@ -453,7 +466,7 @@ async function exportReturns() {
 }
 
 // A restart mid-preparation picks it up again.
-for (const job of jobs.values()) if (job.status === "preparing") startPrepare(job);
+
 
 // Extra instructions for each relay step (plan → build → review on one branch).
 function relayNote(job: Job): string {
@@ -540,7 +553,9 @@ async function runTurn(job: Job) {
   if (job.status !== "queued" || !job.pending) { active.delete(agent); return; }
   const turn: Turn = { ...job.pending!, startedAt: new Date().toISOString() };
   const shown = turn.prompt;
-  if (job.imported?.needsPreamble) {
+  if (turn.recovered && !job.sessionId) {
+    turn.prompt = "A prior turn was interrupted. Inspect existing work and follow only this saved reply. Do not repeat earlier actions.\n"+turn.prompt;
+  } else if (job.imported?.needsPreamble) {
     // First message after a PC hand-off: where the agent is now and where its context lives.
     turn.prompt = `${handoffPreamble(job)}\n\n## Lind's message\n${turn.prompt}`;
   } else if (!job.sessionId) {
@@ -661,7 +676,7 @@ async function runTurn(job: Job) {
   } finally {
     active.delete(agent);
     // A reply that arrived mid-turn queues the next turn.
-    if (job.pending) job.status = "queued";
+    if (job.pending && (job.status as Job["status"])!=="closed") job.status = "queued";
     save(job);
   }
 }
@@ -678,7 +693,7 @@ async function tick() {
 }
 
 async function services() {
-  lanes.start("imports", importHandoffs);
+  if (!startup.missing.size) lanes.start("imports", importHandoffs);
   lanes.start("exports", exportReturns);
   try {
     syncSkillsTick();
@@ -743,7 +758,7 @@ async function services() {
       log("sweep", e instanceof Error ? e.message : e);
     }
   }
-  if ((forceSync || Date.now() - lastSync > SYNC_MS) && lanes.start("linear",sync)) {
+  if (!startup.missing.size && (forceSync || Date.now() - lastSync > SYNC_MS) && lanes.start("linear",sync)) {
     forceSync = false;
     lastSync = Date.now();
 
@@ -771,12 +786,13 @@ function dispatch() {
   }
 }
 
-log("runner started,", jobs.size, "jobs on disk");
+log("runner started");
 const lanes = new Lanes();
 const drainFile = path.join(DATA_DIR,"runner.drain");
 function pulse() {
-  const drain = fs.existsSync(drainFile) ? fs.readFileSync(drainFile,"utf8").trim() : "";
-  const drained = !active.size && !lanes.busy && !preparing.size && !installing.size && !roomBusy();
+  const drain = fs.existsSync(drainFile) ? fs.readFileSync(drainFile,"utf8").trim() || "pending" : "";
+  startup.restore(jobs);
+  const drained = !startup.missing.size && !active.size && !lanes.busy && !preparing.size && !installing.size && !roomBusy();
   // Direct CLI processes only. Do not attribute the whole host or a shared container to one agent.
   const rssMiB:Record<string,number>={};
   if(process.platform==="linux") for(const [agent,slot] of active){
@@ -786,10 +802,11 @@ function pulse() {
       if(kb) rssMiB[agent]=Math.round(Number(kb[1])/1024);
     }catch { /* process exited between samples */ }
   }
-  writeHeartbeat({rssMiB,active:[...active.values()].map(a=>a.id), draining: stopping || !!drain,
+  writeHeartbeat({recovering:startup.missing.size,rssMiB,active:[...active.values()].map(a=>a.id), draining: stopping || !!drain,
     drained: drained ? drain : "", pid:process.pid});
   if (stopping && drained) process.exit(0);
   if (stopping || drain) return;
+  for (const job of jobs.values()) if (job.status === "preparing") startPrepare(job);
   lanes.start("inbox",tick);
   lanes.start("services",services);
 }

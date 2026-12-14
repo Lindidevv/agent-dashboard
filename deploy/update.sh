@@ -12,10 +12,13 @@ NEXT="$APP.stage-$ID"
 BACK="$APP.previous-$ID"
 FLAG="$DATA/runner.drain"
 sudo -u agent test -d "$DATA"
-exec 9>/tmp/agent-dashboard-release.lock
+exec 9>"$HOME/.agent-dashboard-release.lock"
 flock -n 9 || exit 1
 if sudo -u agent test -d "$APP/.git"; then
   [ -z "$(sudo -u agent git -C "$APP" status --porcelain)" ] || { echo "Production has local edits"; exit 1; }
+fi
+if systemctl is-active --quiet agent-dashboard-runner; then
+  sudo -u agent grep -q 'runner.drain' "$APP/runner/index.ts" || { echo "First upgrade: stop the legacy runner while idle and rerun."; exit 1; }
 fi
 sudo mkdir "$NEXT"
 sudo chown agent:agent "$NEXT"
@@ -27,11 +30,7 @@ sudo -u agent npm test
 sudo -u agent python3 -B -m unittest discover -s deploy -p widget_token_test.py
 sudo -u agent npm run build
 cd /opt
-# A pre-drain runner must be stopped manually while idle for the first upgrade.
 sudo -u agent test ! -e "$FLAG"
-if systemctl is-active --quiet agent-dashboard-runner; then
-  sudo -u agent grep -q 'runner.drain' "$APP/runner/index.ts" || { echo "First upgrade: stop the legacy runner while idle and rerun."; exit 1; }
-fi
 trap 'sudo -u agent rm -f "$FLAG"' EXIT
 echo "$ID" | sudo -u agent tee "$FLAG" >/dev/null
 if systemctl is-active --quiet agent-dashboard-runner; then

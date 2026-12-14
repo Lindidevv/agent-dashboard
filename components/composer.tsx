@@ -1,4 +1,5 @@
 "use client";
+import {canonicalRepo} from "@/lib/repo-name";
 import {useDraft} from "./use-draft";
 
 import { Check, GitBranch, LoaderCircle, Mic, NotebookPen, SendHorizontal, Square } from "lucide-react";
@@ -60,7 +61,7 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
   }, []);
 
   // Fall back to the first repo when nothing (or a repo the token lost) is remembered.
-  const remembered = repo.replace(/^Lind-hack\//i,"Lindidevv/");
+  const remembered = canonicalRepo(repo);
   const selectedRepo = repos.find(r=>r.name===remembered)?.name ?? (repo ? "" : repos[0]?.name ?? "");
   const tracked = agent === "codex-cloud" || linear === "1";
   // Skills run in VPS chats; a Linear issue is drafted from the words instead.

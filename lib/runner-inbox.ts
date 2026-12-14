@@ -66,9 +66,20 @@ export function claimInbox(): Claim[] {
       const item = JSON.parse(fs.readFileSync(file, "utf8"));
       if (
         !item ||
-        !["sync", "create", "reply", "room-create", "room-cancel", "cancel", "return", "keep", "complete", "archive", "skill-install"].includes(
-          item.kind,
-        )
+        ![
+          "resume-saved",
+          "sync",
+          "create",
+          "reply",
+          "room-create",
+          "room-cancel",
+          "cancel",
+          "return",
+          "keep",
+          "complete",
+          "archive",
+          "skill-install",
+        ].includes(item.kind)
       ) {
         quarantine();
         continue;

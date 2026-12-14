@@ -1,4 +1,5 @@
 "use client";
+import { StatusPill } from "./kit";
 import { useEffect, useState, useCallback } from "react";
 import type { Snapshot } from "@/lib/control";
 
@@ -76,9 +77,10 @@ export const useFleet = () => useLive<Snapshot>("/api/chats/live");
 export function Freshness({ live }: { live: { last?: number; stale: boolean; retry: () => void } }) {
   return (
     <div role="status" className={`flex items-center gap-2 text-xs ${live.stale ? "text-warn" : "text-muted"}`}>
-      <span aria-hidden className={`size-1.5 rounded-full ${live.stale ? "bg-warn" : live.last ? "bg-ok" : "bg-faint"}`} />
-      {live.stale ? "Stale · " : ""}
-      {live.last ? "Updated " + new Date(live.last).toLocaleTimeString() : live.stale ? "Offline" : "Connecting…"}
+      <StatusPill tone={live.stale ? "warn" : live.last ? "ok" : "neutral"}>
+        {live.stale ? "Stale" : live.last ? "Live" : "Connecting"}
+      </StatusPill>
+      {live.last && <span>Updated {new Date(live.last).toLocaleTimeString()}</span>}
       {live.stale && (
         <button className="min-h-11 px-2 underline" onClick={live.retry}>
           Retry

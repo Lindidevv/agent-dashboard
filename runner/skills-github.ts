@@ -92,6 +92,7 @@ export async function installSkillsFromGithub(url: string) {
     installFromGithub(skills, { url: url.trim(), commit });
   } catch (e) {
     githubFailed(url.trim().slice(0, 300), e instanceof Error ? e.message : String(e));
+    throw e;
   }
 }
 

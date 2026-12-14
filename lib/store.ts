@@ -37,6 +37,7 @@ export type Turn = {
   result?: string;
   costUsd?: number;
   decision?: "approve" | "decline";
+  recovered?: boolean;
 };
 
 // Ask-all fans one prompt out to several agents; a relay chains plan → build → review.
@@ -62,6 +63,7 @@ export type Job = {
   owner?: "vps" | "returning" | "pc"; // who may continue an imported chat
   seenEvents?: string[]; // inbox event ids already applied (crash-safe dedupe)
   prUrl?: string;
+  declinedAt?: number; // turn count when the owner declined a request
   pending?: Turn; // next turn waiting for the runner
   turns: Turn[];
   seenCommentIds: string[];
@@ -109,20 +111,31 @@ export function writeJob(job: Job) {
 }
 
 // Reuse immutable snapshots between dashboard polls. Runner callers get their own copies.
-const jobCache = new Map<string,{stamp:string;job:Job}>();
-function cachedJob(file:string) {
+const jobCache = new Map<string, { stamp: string; job: Job }>();
+function cachedJob(file: string) {
   try {
-    const st=fs.statSync(path.join(jobsDir,file),{bigint:true});
-    const stamp=[st.ino,st.size,st.mtimeNs,st.ctimeNs].join(":");
-    const cached=jobCache.get(file);
-    if(cached?.stamp===stamp) return structuredClone(cached.job);
-    const job=readJob(file.slice(0,-5));
-    if(job){
-      if(jobCache.size>=500) jobCache.delete(jobCache.keys().next().value!);
-      jobCache.set(file,{stamp,job:structuredClone(job)});
+    const st = fs.statSync(path.join(jobsDir, file), { bigint: true });
+    const stamp = [st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
+    const cached = jobCache.get(file);
+    if (cached?.stamp === stamp) return structuredClone(cached.job);
+    const job = readJob(file.slice(0, -5));
+    if (job) {
+      if (jobCache.size >= 500) jobCache.delete(jobCache.keys().next().value!);
+      jobCache.set(file, { stamp, job: structuredClone(job) });
     }
     return job;
-  }catch{return null;}
+  } catch {
+    return null;
+  }
+}
+
+export function jobIds() {
+  if (!isOwner()) return [];
+  ensureDirs();
+  return fs
+    .readdirSync(jobsDir)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.slice(0, -5));
 }
 
 export function listJobs(): Job[] {
@@ -162,16 +175,27 @@ export function readLog(id: string, maxLines = 400): Record<string, unknown>[] {
         if (!count) break;
         n += count;
       }
-    } finally { fs.closeSync(fd); }
+    } finally {
+      fs.closeSync(fd);
+    }
     const lines = buf.toString("utf8", 0, n).split("\n");
     if (start) lines.shift();
-    const entries = lines.filter(Boolean).slice(-Math.max(600,maxLines)).flatMap(line => {
-      try { return [JSON.parse(line)]; } catch { return []; }
-    });
+    const entries = lines
+      .filter(Boolean)
+      .slice(-Math.max(600, maxLines))
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return [];
+        }
+      });
     if (tails.size >= 32) tails.delete(tails.keys().next().value!);
-    tails.set(file, {stamp, entries: entries.slice(-600)});
+    tails.set(file, { stamp, entries: entries.slice(-600) });
     return entries.slice(-maxLines);
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 // Only the runner writes job files. The web app drops requests into an inbox the runner drains,
@@ -191,6 +215,7 @@ export type NewChat = {
 export type InboxItem = (
   | { kind: "create"; chat: NewChat } // a chat not tracked in Linear
   | { kind: "reply"; decision?: "approve" | "decline"; jobId: string; prompt: string; skills?: string[] }
+  | { kind: "resume-saved"; jobId: string }
   | { kind: "cancel"; jobId: string }
   | { kind: "archive"; jobId: string } // a finished chat: close it and free its worktree
   | { kind: "return"; jobId: string } // take-back: freeze a hand-off and export it for the PC
@@ -207,14 +232,14 @@ export { pushInbox, claimInbox, failedRequests, retryRequest } from "./runner-in
 // Runner liveness, shown on the dashboard.
 const heartbeatFile = () => path.join(DATA_DIR, "runner-heartbeat.json");
 
-type Heartbeat = { active: string[]; draining?: boolean; drained?: string; pid?: number; rssMiB?: Record<string,number> };
+type Heartbeat = { recovering?: number; active: string[]; draining?: boolean; drained?: string; pid?: number; rssMiB?: Record<string, number> };
 export function writeHeartbeat(info: Heartbeat) {
   ensureDirs();
-  fs.writeFileSync(heartbeatFile()+".tmp", JSON.stringify({ at: new Date().toISOString(), ...info }));
-  fs.renameSync(heartbeatFile()+".tmp",heartbeatFile());
+  fs.writeFileSync(heartbeatFile() + ".tmp", JSON.stringify({ at: new Date().toISOString(), ...info }));
+  fs.renameSync(heartbeatFile() + ".tmp", heartbeatFile());
 }
 
-export function readHeartbeat(): Partial<Heartbeat> & { at?:string } {
+export function readHeartbeat(): Partial<Heartbeat> & { at?: string } {
   try {
     return JSON.parse(fs.readFileSync(heartbeatFile(), "utf8")) ?? {};
   } catch {

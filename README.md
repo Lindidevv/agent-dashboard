@@ -15,6 +15,10 @@ scheduled on the VPS.
   PC hand-off:    /handoff skill ─▶ pushes a branch ─▶ POST /api/handoff ─▶ VPS chat on that branch
 ```
 
+## Command center
+
+Open **Agents** for live work, approvals, recovery and history. See [the operator guide](docs/command-center.md) for usage, monitoring, and the first deployment from a legacy runner.
+
 ## Pieces
 
 | Path | What |

@@ -23,6 +23,7 @@ export const POST = guarded(
       const eventId = "control-" + job.id + "-" + job.updatedAt;
       const item = { jobId: job.id, eventId, revision: job.updatedAt };
       if (body.action === "stop" && ["running", "queued"].includes(job.status)) pushInbox({ ...item, kind: "cancel" });
+      else if (body.action === "resume" && job.status === "failed" && job.pending) pushInbox({ ...item, kind: "resume-saved" });
       else if (body.action === "resume" && ["failed", "cancelled"].includes(job.status))
         pushInbox({
           ...item,

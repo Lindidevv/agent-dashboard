@@ -1,4 +1,6 @@
 "use client";
+import { AgentLogo } from "./agent-logo";
+import { StatusPill } from "./kit";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Plus, ChevronRight, Search, Activity } from "lucide-react";
@@ -72,7 +74,11 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
     return (
       <button
         disabled={!!pending || live.stale || receipt?.id === c.id}
-        className={button + (asking ? " bg-text text-bg" : name === "approve" ? " text-ok" : "")}
+        className={
+          name === "stop"
+            ? "press min-h-11 rounded-full border border-bad/70 px-4 text-sm text-bad hover:bg-bad/10"
+            : button + (asking ? " bg-text text-bg" : name === "approve" ? " text-ok" : "")
+        }
         onClick={() => act(name, c.id, c.updatedAt)}
       >
         {asking ? "Confirm " + label.toLowerCase() : label}
@@ -90,7 +96,7 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
           <button className={button} onClick={openPalette} aria-label="Search across the dashboard">
             <Search size={17} />
           </button>
-          <Link className="press flex min-h-11 items-center gap-2 rounded-xl bg-hud px-4 text-sm font-semibold text-bg" href="/voice">
+          <Link className="press flex min-h-11 items-center gap-2 rounded-full bg-text px-4 text-sm font-semibold text-bg" href="/voice">
             <Plus size={16} />
             New chat
           </Link>
@@ -129,6 +135,7 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
               ? "Runner heartbeat missing"
               : `Runner online · ${h.active?.length ?? 0} slot${h.active?.length === 1 ? "" : "s"} in use`}
       </p>
+      {!!h.recovering && <p role="alert" className="p-4 text-warn">Retrying startup reads for {h.recovering} jobs. Repository sync is paused.</p>}
       {data.failed.map((id) => (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2 text-xs text-warn" key={id}>
           Undelivered request · {id}
@@ -137,12 +144,12 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
           </button>
         </div>
       ))}
-      <div className="flex flex-wrap gap-x-4 border-y border-line bg-black/15 px-4 sm:px-6">
+      <div className="flex gap-2 overflow-x-auto border-y border-line bg-black/15 px-4 py-2 sm:px-6">
         {tabs.map((t) => (
           <button
             key={t}
             aria-pressed={tab === t}
-            className={`min-h-11 border-b-2 text-sm ${tab === t ? "border-hud text-hud" : "border-transparent text-muted"}`}
+            className={`min-h-11 shrink-0 rounded-full border px-3 text-sm ${tab === t ? "border-text bg-text text-bg" : "border-line-hi text-muted"}`}
             onClick={() => {
               select(t);
               setConfirm("");
@@ -164,8 +171,9 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
           {data.history.map((t, i) => (
             <Link href={"/jobs/" + t.id} key={t.id + t.end + i} className="block border-t border-line px-4 py-3 hover:bg-white/5">
               <p className="truncate text-sm">{t.title}</p>
-              <p className="mt-1 text-xs text-muted">
-                {t.agent} · {t.end.slice(0, 10)} · {t.ok ? "Succeeded" : "Failed"} · {duration(t.duration)} ·{" "}
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <AgentLogo agent={t.agent} size="xs" /> {AGENT_LABELS[t.agent]} · {t.end.slice(0, 10)}{" "}
+                <StatusPill tone={t.ok ? "ok" : "bad"}>{t.ok ? "Succeeded" : "Failed"}</StatusPill> · {duration(t.duration)} ·{" "}
                 {t.cost == null ? "Cost unavailable" : "$" + t.cost.toFixed(3)}
               </p>
             </Link>
@@ -180,19 +188,22 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
           <article key={c.id} className="border-b border-line p-4 last:border-0 sm:px-6">
             <Link href={"/jobs/" + c.id} className="block">
               <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <AgentLogo agent={c.agent as TaskAgent} size="sm" state={c.status === "running" ? "working" : "ready"} />
                 <span style={{ color: AGENT_HEX[c.agent as TaskAgent] }}>{AGENT_LABELS[c.agent as TaskAgent]}</span>
-                {c.repo} ·{" "}
-                {c.interrupted
-                  ? "Interrupted"
-                  : c.approval
-                    ? "Needs approval"
-                    : c.status === "queued"
-                      ? `Accepted · #${c.queue} for this agent`
-                      : c.status === "waiting"
-                        ? "Turn complete"
-                        : c.status === "closed"
-                          ? "Archived"
-                          : c.status}
+                <span className="min-w-0 truncate">{c.repo}</span>
+                <StatusPill tone={c.approval ? "warn" : group(c) === "Blocked" ? "bad" : group(c) === "Active" ? "live" : "neutral"}>
+                  {c.interrupted
+                    ? "Interrupted"
+                    : c.approval
+                      ? "Needs approval"
+                      : c.status === "queued"
+                        ? `Accepted · #${c.queue} for this agent`
+                        : c.status === "waiting"
+                          ? "Turn complete"
+                          : c.status === "closed"
+                            ? "Archived"
+                            : c.status}
+                </StatusPill>
               </p>
               <h3 className="my-1.5 flex items-center justify-between gap-2 font-medium">
                 <span className="truncate">{c.title}</span>
@@ -224,6 +235,7 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
             {c.status === "running" && h.rssMiB?.[c.agent] != null && (
               <p className="mt-1 text-xs text-muted">Agent process · {h.rssMiB[c.agent]} MiB</p>
             )}
+            {c.saved&&<details className="my-2 text-sm"><summary className="cursor-pointer py-3 text-hud">Review saved reply</summary><p className="whitespace-pre-wrap break-words">{c.saved}</p></details>}
             <details className="mt-1 text-xs text-muted">
               <summary className="cursor-pointer py-3">
                 {c.files} files touched · {c.commands} commands
@@ -243,7 +255,7 @@ export function ControlCenter({ initial }: { initial: Snapshot }) {
                     {action(c, "decline", "Decline")}
                   </>
                 ) : group(c) === "Blocked" ? (
-                  action(c, "resume", "Resume")
+                  action(c, "resume", c.saved?"Send saved reply":"Resume")
                 ) : ["running", "queued"].includes(c.status) ? (
                   action(c, "stop", "Stop")
                 ) : null)}

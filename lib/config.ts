@@ -1,3 +1,5 @@
+import {canonicalRepo} from "./repo-name";
+export {canonicalRepo};
 import path from "node:path";
 
 function env(name: string, fallback?: string): string {
@@ -21,7 +23,7 @@ const REPO_NOTES: Record<string, string> = {
   "Lindidevv/learning-lab": "This is Lind's daily computer-science Learning Lab. Read README.md and any CLAUDE.md / AGENTS.md first. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.",
 };
 
-export const canonicalRepo = (name: string) => name.replace(/^Lind-hack\/(383lajme|agent-dashboard|learning-lab)$/i, "Lindidevv/$1");
+
 export const repoNotes = (repo: RepoKey) =>
   REPO_NOTES[canonicalRepo(repo)] ?? "Read the repo's CLAUDE.md / AGENTS.md / README first and follow them. Follow Lind's delivery preference in the brief and verify the repo's deployment workflow before publishing.";
 

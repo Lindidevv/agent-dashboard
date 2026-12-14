@@ -59,3 +59,35 @@ test("failed delivery backs off and a manual retry keeps the original event", (t
   retried.ack();
   assert.equal(store.claimInbox().length, 0);
 });
+test("startup retries a failed job read and a failed save without replaying the interrupted turn", async (t) => {
+  const { Startup } = await import("../runner/recovery");
+  const job = {
+    id: "C-crash",
+    status: "running",
+    agent: "claude",
+    title: "demo",
+    repo: "",
+    turns: [{ prompt: "original", startedAt: new Date().toISOString() }],
+    pending: { prompt: "saved reply", source: "dashboard" },
+  };
+  store.writeJob(job as never);
+  const startup = new Startup();
+  const jobs = new Map();
+  const failRead = t.mock.method(fs, "readFileSync", () => {
+    throw new Error("EIO");
+  });
+  startup.restore(jobs);
+  assert.equal(jobs.size, 0);
+  failRead.mock.restore();
+  const failWrite = t.mock.method(fs, "writeFileSync", () => {
+    throw new Error("ENOSPC");
+  });
+  startup.restore(jobs);
+  assert.equal(jobs.size, 0);
+  failWrite.mock.restore();
+  startup.restore(jobs);
+  assert.equal(jobs.get(job.id).status, "failed");
+  assert.equal(jobs.get(job.id).pending.prompt, "saved reply");
+  assert.equal(store.readJob(job.id)?.turns.length, 1);
+  assert.equal(startup.missing.size, 0);
+});
