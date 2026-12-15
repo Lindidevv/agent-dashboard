@@ -309,9 +309,9 @@ const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 // A block added by hand ("Focus on this now", "Plan into today"): placed at `start`, `length` minutes.
-function addBlockUnlocked(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus; pinned?: boolean }): StoredBlock {
+function addBlockUnlocked(day: string, b: Parameters<typeof addBlock>[1], current = readPlan(day)): StoredBlock {
   const at = new Date().toISOString();
-  const plan = readPlan(day) ?? { day, createdAt: at, updatedAt: at, blocks: [] };
+  const plan = current ?? { day, createdAt: at, updatedAt: at, blocks: [] };
   const start = mins(b.start);
   const block: StoredBlock = {
     id: blockId(day, b.start, b.title),
@@ -384,6 +384,17 @@ export function setBlockStatus(day: string, id: string, action: BlockAction): Da
 
 export function addBlock(day: string, b: { start: string; length: number; title: string; goalId?: string; taskId?: string; kind?: StoredBlock["kind"]; status?: BlockStatus; pinned?: boolean }): StoredBlock {
   return withLock("plans", () => addBlockUnlocked(day, b));
+}
+
+// Check and reserve in one critical section, even when two tabs book the same gap.
+export function reserveFocus(day: string, block: { title: string; start: string; length: number }) {
+  return withLock("plans", () => {
+    const current = readPlan(day);
+    if (!current && fs.existsSync(dayFile(day))) throw new Error("Could not read the plan.");
+    const start = mins(block.start);
+    if (activeBlocks(current).some(b => mins(b.start) < start + block.length && mins(b.end) > start)) return null;
+    return addBlockUnlocked(day, block, current);
+  });
 }
 
 export function shrinkBlock(day: string, id: string, nowHHMM: string, length = 25): DayPlan | null {

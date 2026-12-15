@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 async function GET_() {
   const f = readFace();
   if (!f) return new NextResponse(null, { status: 404 });
-  return new NextResponse(new Uint8Array(f.data), { headers: { "Content-Type": f.mime, "Cache-Control": "private, max-age=60" } });
+  return new NextResponse(new Uint8Array(f.data), { headers: { "Content-Type": f.mime, "Cache-Control": "private, no-store" } });
 }
 
 async function POST_(request: Request) {
@@ -26,6 +26,6 @@ async function DELETE_() {
   return NextResponse.json({ ok: true });
 }
 
-export const GET = guarded(GET_);
-export const POST = guarded(POST_);
-export const DELETE = guarded(DELETE_);
+export const GET = guarded(GET_, { owner: true });
+export const POST = guarded(POST_, { owner: true });
+export const DELETE = guarded(DELETE_, { owner: true });

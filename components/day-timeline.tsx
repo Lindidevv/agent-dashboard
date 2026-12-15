@@ -141,7 +141,7 @@ export function DayTimeline({
               )}
             </li>
           ))}
-          {nowAt === -1 && <NowRule at={now} />}
+          {nowAt === -1 && <li><NowRule at={now} /></li>}
         </ol>
       )}
 

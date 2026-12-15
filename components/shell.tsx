@@ -8,10 +8,9 @@ import { useEffect, useState } from "react";
 import { AgentLogo } from "@/components/agent-logo";
 import { FocusBar } from "@/components/coach";
 import { NebulaCard, Orb } from "@/components/orb";
-// Loaded after the page is up (palette, reckoning) or when first opened (voice, composer), so every
+// Loaded after the page is up (palette) or when first opened (voice, composer), so every
 // page's first load doesn't carry them.
 const CommandPalette = dynamic(() => import("@/components/command-palette").then((m) => m.CommandPalette), { ssr: false });
-const ReckoningGate = dynamic(() => import("@/components/reckoning-gate").then((m) => m.ReckoningGate), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice-mode").then((m) => m.VoiceMode), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
 const Composer = dynamic(() => import("@/components/composer").then((m) => m.Composer), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
 // The same event command-palette listens for (its OPEN_PALETTE), without pulling the palette in.
@@ -44,7 +43,7 @@ export const TOOLS: NavItem[] = [
 const LIVE = new Set(["/", "/inbox", "/room", "/chat", "/calendar", "/mirror", "/goals", "/buddy", "/memory", "/learning", "/website", "/agents", "/settings", "/more"]);
 
 // The coding-agent sections are the owner's alone; other accounts never see them.
-const OWNER_ONLY = new Set(["/", "/inbox", "/room", "/chat", "/agents", "/website"]);
+const OWNER_ONLY = new Set(["/mirror", "/", "/inbox", "/room", "/chat", "/agents", "/website"]);
 export type Me = { owner: boolean; name: string; setup?: boolean } | null;
 const visible = (owner: boolean) => (i: NavItem) => LIVE.has(i.href) && (owner || !OWNER_ONLY.has(i.href));
 
@@ -270,12 +269,11 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
           <ChevronRight className="h-4 w-4" aria-hidden />
         </Link>
       )}
-      <FocusBar />
+      {path !== "/calendar" && path !== "/mirror" && <FocusBar />}
 
       <main id="main" tabIndex={-1} className="pb-tabbar mx-auto max-w-[1180px] min-w-0 overflow-x-clip px-4 pt-4 outline-none lg:px-8">
         {children}
       </main>
-      <ReckoningGate />
 
       {/* Phone tab bar */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[#09090c]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Main">

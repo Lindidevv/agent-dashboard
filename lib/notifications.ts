@@ -21,6 +21,7 @@ export type Notice = {
   createdAt: string;
   expiresAt?: string;
   pushedAt?: string;
+  retry?: false; // scheduled reminders go stale when the minute passes
 };
 
 export const NOTICES_DIR = () => path.join(dataDir(), "notifications");
@@ -45,6 +46,8 @@ export function listNotices(): Notice[] {
         return [];
       }
     })
+    // Both Inbox and retryUnsent use this queue. Retire old prompts on upgrade.
+    .filter((n) => !/^\/mirror(?:[?#/]|$)/.test(n.href) && !/^coach:(nudge|checkin):/.test(n.key))
     .filter((n) => !n.expiresAt || n.expiresAt > now)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

@@ -360,7 +360,7 @@ function WeekStrip({ week, day, today, onPick }: { week: Board["week"]; day: str
             key={w.day}
             role="tab"
             aria-selected={active}
-            aria-label={`${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric" }).format(d)}: ${Math.round(w.ratio * 100)}% done`}
+            aria-label={`${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric" }).format(d)}: ${Math.round(w.ratio * 100)}% done`}
             onClick={() => onPick(w.day)}
             className={cn("press flex flex-col items-center gap-1 rounded-[14px] py-2 transition-colors", active ? "bg-hud/15 text-text" : "text-muted hover:bg-white/[0.04]")}
           >

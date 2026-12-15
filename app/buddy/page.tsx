@@ -14,7 +14,7 @@ async function BuddyPage({ searchParams }: { searchParams: Promise<{ journal?: s
   const { journal } = await searchParams;
   return (
     <div className="mx-auto max-w-3xl pb-24">
-      <BuddyView name={currentTenant().name} initialThread={readThread().slice(-80)} today={readJournal(day)} week={recentJournal(day, 7)} focusJournal={journal === "1"} profileAt={readProfile().at ?? null} obsidian={vaultWritable()} locked={(({ score, label }) => ({ score, label }))(discipline(day))} />
+      <BuddyView name={currentTenant().name} initialThread={readThread().slice(-80)} today={readJournal(day)} week={recentJournal(day, 7)} focusJournal={journal === "1"} profileAt={readProfile().at ?? null} obsidian={vaultWritable()} locked={currentTenant().owner ? (({ score, label }) => ({ score, label }))(discipline(day)) : undefined} />
     </div>
   );
 }

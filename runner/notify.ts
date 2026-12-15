@@ -75,7 +75,7 @@ async function sendOne(sub: PushSubscription, payload: string, n: Notice, keys: 
     try {
       await webpush.sendNotification(sub, payload, {
         vapidDetails: { subject: PUSH_SUBJECT, ...keys },
-        TTL: n.expiresAt ? Math.max(60, Math.round((new Date(n.expiresAt).getTime() - Date.now()) / 1000)) : 6 * 3600,
+        TTL: n.retry === false ? 60 : n.expiresAt ? Math.max(60, Math.round((new Date(n.expiresAt).getTime() - Date.now()) / 1000)) : 6 * 3600,
         urgency: n.priority === 3 ? "high" : "normal",
         topic: n.key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || undefined,
         timeout: PUSH_TIMEOUT_MS,
@@ -139,7 +139,7 @@ export async function retryUnsent(now = Date.now()): Promise<number> {
   if (!readSubscriptions().length) return 0;
   let sent = 0;
   for (const n of listNotices() as Stored[]) {
-    if (n.pushedAt || n.priority < 2) continue;
+    if (n.retry === false || n.pushedAt || n.priority < 2) continue;
     if (now - Date.parse(n.createdAt) > RETRY_FOR_MS) continue;
     if ((n.pushTries ?? 0) >= MAX_TRIES) continue;
     if (n.lastTry && now - Date.parse(n.lastTry) < 10 * 60_000) continue;

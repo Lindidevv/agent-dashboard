@@ -6,7 +6,11 @@ import { TaskSync } from "@/components/task-sync";
 import { SayIt } from "@/components/say-it";
 import { AutopilotStrip } from "@/components/autopilot-strip";
 import { Panel, StatusPill } from "@/components/kit";
-import { SectionHero } from "@/components/motion";
+import { DayStudio } from "@/components/day-studio";
+import { QuickBlock } from "@/components/quick-block";
+import { isOwner } from "@/lib/tenant";
+import { readVision } from "@/lib/vision";
+import { tally } from "@/lib/day-tally";
 import { NowCard, type NowItem } from "@/components/now-card";
 import { OwedGate } from "@/components/owed-gate";
 import { PushTomorrow } from "@/components/push-tomorrow";
@@ -48,17 +52,14 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
   const google = calendarConnected();
   const ticktick = ticktickConnected();
 
-  const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: t.tz, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
-  const dayTitle = (d: string, opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...opts }).format(new Date(`${d}T12:00:00Z`));
+  const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: t.tz, hour: "2-digit", minute: "2-digit", hourCycle:"h23" }).format(new Date(iso));
   const now = Date.now();
   // Plan blocks have their own section with Start / Done / Move; the Schedule shows fixed events only.
   const schedule = t.events.filter((e) => !e.planned);
   const timed = schedule.filter((e) => !e.allDay);
-  const next = timed.find((e) => new Date(e.end).getTime() > now);
   const selectedTask = task ? listTodos().find(item=>item.id===task) : undefined;
   const tasks = agendaTasks(t.today, t.todos);
-  const open = tasks.length;
-  const missed = owed(t.today);
+  const missed = isOwner() ? owed(t.today) : [];
 
   // The authoritative plan store. Planned vs free time and what can't fit are read from it, not from
   // the calendar mirror.
@@ -88,10 +89,11 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
     ...blocks.map((b) => ({ title: b.title, start: zoned(t.today, b.start, t.tz), end: zoned(t.today, b.end, t.tz), kind: "block" as const, done: b.status === "done" || b.status === "dropped" || b.status === "moved" })),
   ];
 
-  const sub = [
-    next ? `${new Date(next.start).getTime() <= now ? "Now" : `Next at ${time(next.start)}`}: ${next.title}` : google ? (timed.length ? "Calendar's done for today" : "Nothing on the calendar") : null,
-    open ? `${open} task${open === 1 ? "" : "s"} open` : t.todos.done.length ? "every task done" : null,
-  ].filter(Boolean);
+  const week = Array.from({length:7}, (_,i)=>{
+    const day=addDays(t.today,i-6);
+    const {done,total}=tally(day);
+    return {day,done,total};
+  });
 
   // The briefing that fits the hour; "Ask Sol" asks for that one.
   const hour = Number(nowClock.slice(0, 2));
@@ -99,15 +101,8 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
 
   return (
     <div className="mx-auto max-w-3xl">
-      <SectionHero
-        clip="today"
-        eyebrow={[google ? `${timed.length} on the calendar` : "calendar not connected", planned > 0 && `${planned} blocks ahead`, `${open} tasks open`, stats.todayTotal > 0 && `${stats.todayDone}/${stats.todayTotal} blocks done`, stats.streak > 0 && `${stats.streak}-day streak`].filter(Boolean).join(" · ")}
-        title={dayTitle(t.today, { weekday: "long", day: "numeric", month: "long" })}
-        sub={sub.length ? `${sub.join(" · ")}.` : "Your day, in one place."}
-      >
-        <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />
-      </SectionHero>
-
+      <DayStudio key={t.today} week={week} initial={readVision()} now={nowClock} tz={t.tz} owner={isOwner()} />
+      {nowItems.length > 0 && <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />}
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
       {/* 2026-12-07, distilled: say it → your day (calendar + plan, one timeline) → the list (habits,
@@ -116,7 +111,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
       <SayIt />
       <TaskSync />
 
-      {google ? (
+      <QuickBlock day={t.today} now={nowClock} tz={t.tz} />
         <DayTimeline
           day={t.today}
           tz={t.tz}
@@ -130,13 +125,6 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
           dayEnd={dayEnd}
           overflow={overflow}
         />
-      ) : (
-        <Panel className="mt-8 p-5 text-sm leading-relaxed text-muted">
-          <p className="text-text">Connect Google Calendar — once, on your PC:</p>
-          <pre className="mt-3 overflow-x-auto rounded-[12px] bg-black/40 px-4 py-3 font-mono text-[13px] text-text">node Desktop/claude/agent-dashboard/handoff/google-auth.mjs</pre>
-        </Panel>
-      )}
-
       <AutopilotStrip initial={readAutopilot(t.today)} enabled={autopilotEnabled()} highlight={autopilot} />
 
       <DayBoard initial={board()} />

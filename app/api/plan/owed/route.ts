@@ -48,5 +48,5 @@ async function POST_(request: Request) {
   return NextResponse.json({ error: "Unknown action." }, { status: 400 });
 }
 
-export const GET = guarded(GET_);
-export const POST = guarded(POST_);
+export const GET = guarded(GET_, { owner: true });
+export const POST = guarded(POST_, { owner: true });

@@ -1,35 +1,23 @@
-import { keptStreak, mirror, mirrorText } from "../lib/accountability";
-import { addDays } from "../lib/calendar";
+import { keptStreak, mirror } from "../lib/accountability";
 import { buildRecap, clockNow, coachNow, coachTz, goalProgress, readRecap, saveRecap, zonedMs } from "../lib/coach";
 import { coachMoments } from "../lib/coach-moments";
-import { tally } from "../lib/day-tally";
-import { groqJSON } from "../lib/groq";
-import { readPush, writePush } from "../lib/goggins";
 import { activeBlocks, readPlan } from "../lib/plan-store";
-import { assistantTick, eveningNote } from "./assistant";
-import { autopilotTick, stepSettled } from "./autopilot";
+import { assistantTick } from "./assistant";
+import { autopilotTick } from "./autopilot";
 import { buddyTick } from "./buddy";
 import { notify, retryUnsent, sweepNotices } from "./notify";
-import { perTenant, tenantId } from "../lib/tenant";
+import { isOwner, perTenant, tenantId } from "../lib/tenant";
 
-// The Coach, runner side (Lind chose "Coach", 2026-10-31): a push when a block starts, a nudge when
-// it hasn't been started 10 minutes in, a halfway check-in on long blocks, "done?" at the end, a
-// plan reminder at 07:30 when there's no plan, and the 21:30 recap scored against his goals.
-// Every push opens /focus on that block, where one tap starts, finishes, shrinks or moves it.
-// Missed sessions stay in the record. Only explicit rescheduling creates a new reservation.
-
+// Only the start and end of a block can interrupt focus. Reviews are available on demand.
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), "coach:", ...a);
 // The morning briefing goes out at 07:30; this nudge only comes if there's still no plan after it.
 const PLAN_REMINDER = () => process.env.COACH_PLAN_AT ?? "08:15";
 const RECAP_AT = () => process.env.COACH_RECAP_AT ?? "21:30";
-const PUSH_AT = () => process.env.GOGGINS_AT ?? "07:40";
 // One copy per account (the runner runs every user's jobs in turn).
-const st = perTenant(() => ({ pushTried: new Map<string, number>(), lastMinute: "", busy: false, busySince: 0, pushing: false }));
+const st = perTenant(() => ({ lastMinute: "", busy: false, busySince: 0 }));
 // A run that never finishes (a request that hangs) used to keep `busy` set forever: from 2026-12-01 the
 // owner's coach, Autopilot and briefings all stopped while other accounts went on. Past this, let go.
 const STUCK_MS = 20 * 60_000;
-
-const fmtMin = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 
 export function coachTick() {
   if (process.env.COACH_ENABLED === "0") return;
@@ -51,25 +39,6 @@ export function coachTick() {
     });
 }
 
-async function morningPush(day: string) {
-  try {
-    const p = await writePush(day);
-    await notify({
-      key: `coach:goggins:${day}`,
-      kind: "coach",
-      title: p.title,
-      body: p.text.slice(0, 280),
-      push: { title: p.title, body: `${p.text.replace(/\s+/g, " ").slice(0, 150)}…` },
-      href: "/mirror#push",
-      priority: 3,
-      expiresAt: new Date(Date.now() + 10 * 3600_000).toISOString(),
-    });
-    log("push", day, p.model);
-  } catch (e) {
-    log("push failed", e instanceof Error ? e.message : e);
-  }
-}
-
 async function run(tz: string, minute: string) {
   sweepNotices();
   const now = coachNow();
@@ -80,40 +49,20 @@ async function run(tz: string, minute: string) {
 
   for (const m of coachMoments(blocks, Date.now())) {
     const b = m.block as (typeof blocks)[number];
-    const g = b.goalId ? goals.get(b.goalId) : undefined;
-    const serves = g ? ` · ${g.goal.title}` : "";
-    const text = {
-      start: { title: `Now: ${b.title}`, body: g ? `You said ${b.start}. "${g.goal.title}" is at ${fmtMin(g.weekMin)} of ${fmtMin(g.targetMin)} this week. Start — not in five minutes, now.` : `You said ${b.start}–${b.end}. The clock is running. Start now.` },
-      nudge: { title: `10 minutes late: ${b.title}`, body: "Every minute you wait is one you lied to yourself about. Start it now, shrink it to 25, or move it — decide." },
-      checkin: { title: `Halfway${serves}`, body: `"${b.title}" — honestly: on track, stuck, or distracted?` },
-      end: { title: `Time's up: ${b.title}`, body: "Did you finish what you said you'd finish? Tick it — or take 15 more and earn it." },
-    }[m.kind];
+    const text = m.kind === "start"
+      ? { title: b.title, body: `${b.start} to ${b.end}. Start when ready or choose another time.` }
+      : { title: b.title, body: "Your block has ended. Mark it done or adjust the plan." };
     const sent = await notify({
       key: m.key,
       kind: "coach",
       title: text.title,
       body: text.body,
       push: text,
-      href: `/focus?block=${encodeURIComponent(b.id)}${m.kind === "checkin" ? "&checkin=1" : ""}`,
+      href: `/focus?block=${encodeURIComponent(b.id)}`,
       priority: 2,
       expiresAt: new Date(b.endMs + 30 * 60_000).toISOString(),
     });
     if (sent) log(m.kind, b.id);
-  }
-
-  // The morning push, once Autopilot's morning step has settled (or by 09:00 regardless). It runs on its
-  // own: writing it can take a slow model a while, and the rest of the minute (Autopilot, the assistant,
-  // Buddy, reminders) must not wait for it.
-  if (!st().pushing && minute >= PUSH_AT() && minute < "12:00" && !readPush(day) && (stepSettled(day, "morning") || minute >= "09:00")) {
-    const tries = st().pushTried.get(day) ?? 0;
-    if (tries < 3 && (tries === 0 || minute.endsWith("0"))) {
-      st().pushTried.set(day, tries + 1);
-      const mine = st();
-      mine.pushing = true;
-      void morningPush(day).finally(() => {
-        mine.pushing = false;
-      });
-    }
   }
 
   await retryUnsent().catch((e) => log("retry", e instanceof Error ? e.message : e));
@@ -136,39 +85,11 @@ async function run(tz: string, minute: string) {
     });
   }
 
-  // Work ticked after the recap was written still counts: refresh it quietly until midnight.
+  // No lock-screen verdicts or AI reviews. Update statistics silently instead.
   const old = readRecap(day);
-  if (old && plan && plan.updatedAt > old.createdAt) {
-    const r = withMirror(buildRecap(day));
-    r.note = old.note;
-    saveRecap(r);
-  }
-
-  // 21:30: the recap, once.
-  if (minute >= RECAP_AT() && !old && now.planned) {
-    const r = withMirror(buildRecap(day));
-    const tomorrow = activeBlocks(readPlan(addDays(day, 1))).length;
-    // Sol's evening review (written at 21:25) is the note when it's there; Groq writes a short one if not.
-    const sol = eveningNote(day);
-    const out = sol ? { note: sol } : await groqJSON<{ note: string }>(
-      `You are Lind's coach in Goggins mode: the accountability mirror. Write his evening recap in 3-4 short sentences, no cushion and no cruelty: what he said he'd do vs what he did — name the missed and late blocks with their times — whether the streak lives, and the one thing he does differently tomorrow morning. Never quote anyone. Return JSON {"note": string}.`,
-      `${mirrorText(mirror(day))}\n\n${JSON.stringify({ score: r.score, streak: r.streak, done: `${tally(day).done} of ${tally(day).total} things on his day (habits, tasks, blocks)`, goals: r.goals, checkins: r.moods, tomorrowPlanned: tomorrow })}`,
-      0.4,
-      { maxTokens: 300 },
-    ).catch(() => null);
-    r.note = out?.note?.trim() || undefined;
-    saveRecap(r);
-    await notify({
-      key: `coach:recap:${day}`,
-      kind: "coach",
-      title: `Mirror: ${r.kept ? "day kept" : "day not kept"} · ${r.score}/100`,
-      body: r.note ?? `${tally(day).done} of ${tally(day).total} things done, ${r.missed ?? 0} blocks missed.`,
-      push: { title: `Mirror: ${r.kept ? `kept — ${r.streak}-day streak` : `not kept — ${r.missed ?? 0} missed`}`, body: `${tally(day).done} of ${tally(day).total} things done · ${r.missed ?? 0} blocks missed. Face it and answer for it.` },
-      href: `/mirror`,
-      priority: 3,
-      expiresAt: new Date(Date.now() + 14 * 3600_000).toISOString(),
-    });
-    log("recap", day, r.score);
+  if (old ? plan && plan.updatedAt > old.createdAt : minute >= RECAP_AT() && now.planned) {
+    const recap = buildRecap(day);
+    saveRecap(isOwner() ? withMirror(recap) : recap);
   }
 }
 

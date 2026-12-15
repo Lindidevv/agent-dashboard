@@ -9,7 +9,7 @@ import { readDone, readMail, readPiles } from "./gmail";
 import { groqJSON } from "./groq";
 import { nemotron, nvidiaReady } from "./nvidia";
 import { remainingMin, todosFor } from "./todos";
-import { dataDir } from "./tenant";
+import { dataDir, isOwner } from "./tenant";
 
 // The Day assistant (v5): knows today's plan, tasks, calendar and goals, and helps Lind finish the day.
 // - chat: quick back-and-forth on a fast model (Groq, then Nemotron). Replies may carry actions —
@@ -142,15 +142,18 @@ export async function dayContext(): Promise<string> {
   ].join("\n\n");
 }
 
-// Goggins mode (v5.2): said vs did today block by block, the kept-days streak, what two weeks of
-// blocks say about him, and goals nobody has touched for days.
+// Shared habit progress is independent of the private Mirror.
 export function accountabilityLines(day: string): string[] {
+  const habits = habitsFor(day);
+  const progress = [
+    ...(habits.length ? [`Habits today (${habits.filter((h) => h.done).length}/${habits.length} done):\n${habits.map((h) => `- ${h.habit.title}: ${h.value}/${h.habit.target}${h.habit.unit ? ` ${h.habit.unit}` : ""}${h.done ? " ✓" : ""}${h.streak > 1 ? `, ${h.streak}-day streak` : ""}`).join("\n")}`] : []),
+  ];
+  if (!isOwner()) return progress;
   const s = keptStreak(day);
   const p = patterns(day);
   const idle = staleGoals(day);
-  const habits = habitsFor(day);
   return [
-    ...(habits.length ? [`Habits today (${habits.filter((h) => h.done).length}/${habits.length} done):\n${habits.map((h) => `- ${h.habit.title}: ${h.value}/${h.habit.target}${h.habit.unit ? ` ${h.habit.unit}` : ""}${h.done ? " ✓" : ""}${h.streak > 1 ? `, ${h.streak}-day streak` : ""}`).join("\n")}`] : []),
+    ...progress,
     `Accountability mirror, today (said vs did):\n${mirrorText(mirror(day))}`,
     `Kept-days streak (every block done, nothing missed, 80%+ started on time): ${s.days} day${s.days === 1 ? "" : "s"}; today ${s.todayKept ? "KEPT" : s.todayAlive ? "still alive" : "already broken"}.`,
     ...(p.lines.length ? [`His patterns (last 2 weeks):\n${p.lines.map((l) => `- ${l}`).join("\n")}`] : []),

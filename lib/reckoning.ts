@@ -127,7 +127,7 @@ export function reckoningDue(at = new Date()): Reckoning | null {
 // His answer, with the numbers as they stood when he gave it.
 export function answer(day: string, text: string, reply?: string): Reckoning {
   const done = day < coachNow().day;
-  const r: Reckoning = { ...snapshot(day, done ? Number.MAX_SAFE_INTEGER : Date.now()), answer: text.trim().slice(0, 4000), answeredAt: new Date().toISOString(), reply: reply?.trim().slice(0, 2000) || undefined };
+  const r: Reckoning = { ...((done && readReckoning(day)) || snapshot(day, done ? Number.MAX_SAFE_INTEGER : Date.now())), answer: text.trim().slice(0, 4000), answeredAt: new Date().toISOString(), reply: reply?.trim().slice(0, 2000) || undefined };
   write(r);
   return r;
 }

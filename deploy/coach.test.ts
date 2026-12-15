@@ -14,15 +14,14 @@ test("a block that is starting gets one start push, within the first 3 minutes o
   assert.deepEqual(coachMoments([block()], at(599)).map((m) => m.kind), []);
 });
 
-test("not started 10 minutes in → a nudge; started → no nudge", () => {
-  assert.deepEqual(coachMoments([block()], at(611)).map((m) => m.kind), ["nudge"]);
+test("a late start never prompts another interruption", () => {
+  assert.deepEqual(coachMoments([block()], at(611)).map((m) => m.kind), []);
   assert.deepEqual(coachMoments([block({ status: "running" })], at(611)).map((m) => m.kind), []);
-  // A nudge stops making sense once the block is nearly over.
   assert.deepEqual(coachMoments([block()], at(655)).map((m) => m.kind), []);
 });
 
-test("a long running block gets a halfway check-in; a short one does not", () => {
-  assert.deepEqual(coachMoments([block({ status: "running" })], at(631)).map((m) => m.kind), ["checkin"]);
+test("focus stays quiet until the end of a block, regardless of duration", () => {
+  assert.deepEqual(coachMoments([block({ status: "running" })], at(631)).map((m) => m.kind), []);
   const short = block({ status: "running", endMs: at(625) });
   assert.deepEqual(coachMoments([short], at(613)).map((m) => m.kind), []);
 });

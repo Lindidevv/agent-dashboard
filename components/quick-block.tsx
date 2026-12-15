@@ -1,0 +1,122 @@
+"use client";
+
+import { Clock3, Plus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+
+const clock = (minute: number) =>
+  [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
+
+const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+
+export function QuickBlock({ day, now, tz }: { day: string; now: string; tz: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [start, setStart] = useState("");
+  const [length, setLength] = useState(25);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [suggestion, setSuggestion] = useState("");
+  const [saved, setSaved] = useState("");
+  const end = minutes(start) + length;
+
+  function toggle() {
+    if (!open) {
+      const current = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format();
+      const next = Math.ceil(Math.max(minutes(current), minutes(now)) / 5) * 5;
+      if (!start) setStart(next < 1440 ? clock(next) : current);
+      setSaved("");
+    }
+    setOpen(!open);
+  }
+
+  function resetError() {
+    setError("");
+    setSuggestion("");
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    resetError();
+    setSaving(true);
+    try {
+      const response = await fetch("/api/plan/quick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day, start, title, length }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setSuggestion(result?.suggestion ?? "");
+        setError(result?.error ?? "Could not save. Refresh Today and try again.");
+        return;
+      }
+      setSaved(result.warning ?? `Added ${result.block.start} to ${result.block.end} on your timeline.`);
+      setTitle("");
+      setStart(result.block.end);
+      setOpen(false);
+      router.refresh();
+    } catch {
+      setError("Could not confirm. Check Today before retrying.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section id="quick-block" className="mt-5 scroll-mt-20 border-y border-line">
+      <button type="button" aria-expanded={open} disabled={saving} onClick={toggle}
+        className="group flex min-h-14 w-full items-center gap-3 py-2 text-left font-medium text-text hover:text-[#ffac77]">
+        <Clock3 size={18} className="text-[#ffac77]" />
+        Block time
+        <Plus size={20} className={`ml-auto motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-110 ${open ? "rotate-45" : ""}`} />
+      </button>
+      <p role="status" className="text-sm text-muted empty:hidden">{saved}</p>
+      {open && (
+        <form onSubmit={save} className="pb-4">
+          <fieldset disabled={saving} className="min-w-0 space-y-4">
+            <label className="block text-sm text-muted">
+              Focus on
+              <input required maxLength={200} placeholder="Write the first draft" value={title} onChange={e => setTitle(e.target.value)}
+                className="mt-1 block h-12 w-full rounded-xl border border-line bg-white/5 px-3 text-base text-text placeholder:text-muted" />
+            </label>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-sm text-muted">
+                Start time
+                <input aria-label="Start time" required type="time" value={start} onChange={e => { resetError(); setStart(e.target.value); }}
+                  className="mt-1 block h-11 rounded-xl border border-line bg-white/5 px-3 text-base text-text [color-scheme:dark]" />
+              </label>
+              <fieldset className="min-w-0 grow">
+                <legend className="mb-1 text-sm text-muted">Duration</legend>
+                <div className="grid grid-cols-4 gap-1">
+                  {[15, 25, 45, 60].map(n => (
+                    <button key={n} type="button" aria-pressed={length === n} onClick={() => { resetError(); setLength(n); }}
+                      className="min-h-11 rounded-xl border border-line px-2 text-sm text-muted hover:border-[#ffac77] aria-pressed:border-[#ffac77] aria-pressed:bg-[#ffac77]/10 aria-pressed:text-[#ffbc94] motion-safe:transition-transform motion-safe:active:scale-95">
+                      {n} min
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm text-muted" aria-live="polite">
+                {start && (end <= 1439 ? `Ends at ${clock(end)}` : "Choose an earlier time")}
+                <span className="block text-xs">{tz}</span>
+              </span>
+              <button type="submit" disabled={!title.trim() || !start || end > 1439}
+                className="min-h-11 shrink-0 rounded-xl bg-[#ffac77] px-5 font-semibold text-[#21170f] disabled:opacity-60 motion-safe:transition-transform motion-safe:enabled:hover:-translate-y-0.5 motion-safe:active:scale-95">
+                {saving ? "Saving…" : "Add block"}
+              </button>
+            </div>
+            {error && <p role="alert" className="text-sm text-[#ffbc94]">
+              {error} {suggestion && <button type="button" onClick={() => { setStart(suggestion); resetError(); }}
+                className="min-h-10 underline underline-offset-4 hover:text-text">Use {suggestion}</button>}
+            </p>}
+          </fieldset>
+        </form>
+      )}
+    </section>
+  );
+}

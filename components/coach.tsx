@@ -62,8 +62,7 @@ export function FocusBar() {
   const now = Date.now();
   const c = s.current;
   const n = s.next;
-  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: s.tz, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-  if (!c && !n && (s.planned || hour < 7 || hour >= 23)) return null;
+  if (!c && !n) return null;
 
   const run = async (body: Record<string, unknown>) => {
     setBusy(String(body.action));
@@ -116,15 +115,7 @@ export function FocusBar() {
             </span>
             <span className="tnum shrink-0 font-mono text-[12px] text-muted">in {fmtLeft(n.startMs - now)}</span>
           </>
-        ) : (
-          <>
-            <Target className="h-3.5 w-3.5 shrink-0 text-warn" />
-            <span className="min-w-0 flex-1 truncate text-muted">No plan for today yet — the day goes to whatever shouts loudest.</span>
-            <Link href="/calendar" className="press flex h-8 shrink-0 items-center rounded-[9px] bg-text px-3 font-medium text-bg">
-              Plan my day
-            </Link>
-          </>
-        )}
+        ) : null}
       </div>
     </div>
   );

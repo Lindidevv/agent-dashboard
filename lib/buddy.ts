@@ -13,7 +13,7 @@ import { readStage } from "./life";
 import { recallMemory, recallText } from "./memory";
 import { nemotron, nvidiaReady } from "./nvidia";
 import { sol } from "./sol";
-import { dataDir } from "./tenant";
+import { dataDir, isOwner } from "./tenant";
 
 // The Buddy (v5.1): one long conversation with someone who knows Lind — his goals, his days, his
 // journal, how he works — and helps him reach what he's going for. Replies come from a fast model
@@ -105,10 +105,14 @@ export async function buddyContext(message: string, today: string, voice = false
     `His goals as his mentor tracks them (locked plans, this week's numbers, today's orders). Use these numbers exactly; never compute new ones:\n${clipTo(goals.text || "(no locked plan yet)", 5000)}`,
     `Things he told you he'd do. Follow up on what's due or overdue — ask how it went, once, kindly; don't nag about the rest:\n${commitmentsText(promises, today) || "(none open)"}`,
     `His journal, last 7 days:\n${clipTo(journal, 6000)}`,
-    `Recent day scores:\n${recapBlock(today)}`,
+    ...(isOwner() ? [
+      `Recent day scores:\n${recapBlock(today)}`,
+    ] : []),
     `Today, live:\n${clipTo(await dayContext(), 4000)}`,
     // v5.4: how locked in he is, from the record — read it before you answer how he's doing.
-    `Is he locked in? (from his blocks, habits, streak, goals and journal moods):\n${discipline(today).lines.join("\n")}`,
+    ...(isOwner() ? [
+      `Is he locked in? (from his blocks, habits, streak, goals and journal moods):\n${discipline(today).lines.join("\n")}`,
+    ] : []),
     `From his memory (notes, chats, exports) about what he just said — cite it when it helps ("in your notes from…"):\n${clipTo(recallText(hits) || "(nothing relevant)", 3000)}`,
   ];
   const last = `Lind${voice ? " (spoken)" : ""}: ${clipTo(message, 6000)}`;
@@ -176,10 +180,12 @@ export function profileInput(today: string): string {
     `Current profile:\n${readProfile().text || "(empty — write the first one)"}`,
     `Where he says he is right now, in his own words (this beats the profile when they disagree):\n${readStage().text || "(not written yet)"}`,
     `Journal, last 7 days:\n${journalBlock(today)}`,
-    `Day scores:\n${recapBlock(today)}`,
-    `Said vs did, block by block — today and yesterday:\n${[today, addDays(today, -1)].map((d) => `${d}:\n${mirrorText(mirror(d))}`).join("\n")}`,
-    `How locked in he's been:\n${discipline(today).lines.join("\n")}`,
-    `His patterns over two weeks of time blocks:\n${patterns(today).lines.join("\n") || "(not enough blocks yet)"}`,
+    ...(isOwner() ? [
+      `Day scores:\n${recapBlock(today)}`,
+      `Said vs did, block by block — today and yesterday:\n${[today, addDays(today, -1)].map((d) => `${d}:\n${mirrorText(mirror(d))}`).join("\n")}`,
+      `How locked in he's been:\n${discipline(today).lines.join("\n")}`,
+      `His patterns over two weeks of time blocks:\n${patterns(today).lines.join("\n") || "(not enough blocks yet)"}`,
+    ] : []),
     `Conversations with the Buddy, last 3 days:\n${readThread()
       .filter((t) => t.at >= since)
       .map((t) => `${t.role === "lind" ? "Lind" : "Buddy"}: ${t.text.slice(0, 600)}`)

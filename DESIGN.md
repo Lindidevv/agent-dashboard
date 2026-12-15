@@ -291,3 +291,30 @@ Geist Mono 10.5px, 0.18em tracking, uppercase, ink-faint. Section and readout la
 - **Room**: the table strip lights whoever is speaking in their colour; the judge's rubric is four stacked colours (evidence blue, reasoning violet, practicality mint, responsiveness amber); the verdict is a **decision memo** — the decision in one large line, objection (red) beside its answer (green), numbered actions each with "agent" and "today" buttons.
 - **Chats**: the step tracker sits under the title, in the agent's colour; STEP/DONE markers are hidden from the conversation.
 - **Website**: four vitals, then per-endpoint 48-bucket sparklines (blue = ms, amber = slow, red = failed). Findings are written as what to do ("a VACUUM FULL would reclaim it"), not just numbers.
+
+
+## Today and the private mirror
+
+Operate mode. A phone user should be able to check in, reserve a time or leave without being stopped by a verdict. Home remains the owner's control room. Today is per account.
+
+### Concept choice
+
+Scores run from one to five for originality, fit, feasibility and portability. Lower portability is preferable.
+
+- A day in orbit (3, 4, 4, 4). Agent lights orbit the clock as jobs change. Interesting at a glance, but competes with the existing agent stage.
+- A field notebook (3, 4, 5, 4). A page turns to show a handwritten reflection. Personal, though the interaction distracts from the schedule.
+- Sunrise (4, 5, 5, 2). Each finished task, habit, independent block or vision check-in lifts a sun above three drawn ridges. The changing horizon gives the day a sense of progress without assigning a grade.
+
+Choose sunrise. The signature frame is the sun clearing the central ridge as the last item is checked off. The mood is quiet optimism. At rest the scene stays still for concentration and battery life.
+
+### System
+
+Use existing Geist and Geist Mono. Compose a 768px column and reflow to a 16px phone gutter. Keep a 22px outer radius. Set the display between 48 and 86px with tight leading. Keep the graphite canvas #08080a, raised ground #151618 and ink #ededf0. Default to peach #ffac77. The next intention can tint the linework. Use one exponential ease, a 250ms navigation fade, a 380ms form reveal and an 850ms sun rise. Keep native scrolling, focus and reduced motion. No scroll pinning in a tool.
+
+    Today + action        | drawn horizon
+    Selected day totals   | seven selectable days
+    Vision title + why    | check and edit
+    Quick block           | schedule
+    Private mirror        | dated reflection and history
+
+Forge Automotive informed the high contrast and staged entry. Belgrade Arbor informed the precise linework. The horizon is original SVG driven by completion data. Never make a check-in or reflection a prerequisite for using another tool.

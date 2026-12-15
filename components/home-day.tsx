@@ -3,7 +3,6 @@ import Link from "next/link";
 import { mirror, type Verdict } from "@/lib/accountability";
 import type { Today } from "@/lib/planner";
 import { cn } from "@/lib/utils";
-import { MirrorHero } from "./mirror-hero";
 
 // Home (v5.2; v5.3 leads with the full-bleed mirror): the day comes first — the verdict so far, then the plan's blocks and the calendar's
 // events in time order, each block judged against the clock. One tap to Today or the Mirror.
@@ -21,17 +20,16 @@ export function HomeDay({ day }: { day: Today }) {
 
   return (
     <div className="flex flex-col gap-3">
-      {MirrorHero({ day: day.today }) /* called now: it reads this user's data */}
       <section aria-label="The day" className="panel overflow-hidden">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <p className="font-mono text-[10.5px] tracking-[0.16em] text-faint uppercase">The day · block by block</p>
+        <p className="font-mono text-[10.5px] tracking-[0.16em] text-faint uppercase">Schedule</p>
         <Link href="/calendar" className="flex items-center gap-1 text-[12.5px] text-muted hover:text-text">
           Today <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
       {items.length === 0 ? (
-        <Link href="/calendar#plan" className="flex items-center gap-2 px-4 py-4 text-[14px] text-bad hover:bg-white/[0.02]">
-          Nothing planned. A day without a plan is a day you already gave away — plan it now <ArrowRight className="h-4 w-4" />
+        <Link href="/calendar#quick-block" className="flex items-center gap-2 px-4 py-4 text-[14px] text-muted hover:bg-white/[0.02]">
+          Choose a time for your first block <ArrowRight className="h-4 w-4" />
         </Link>
       ) : (
         <ol>

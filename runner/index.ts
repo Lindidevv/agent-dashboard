@@ -14,6 +14,7 @@ import { pendingImports, releaseReservation } from "../lib/handoff";
 import { appendLog, claimInbox, writeHeartbeat, writeJob, type Job, type NewChat, type Turn } from "../lib/store";
 import { killTree, runAgent } from "./agents";
 import { brainTick } from "./brain";
+import { visionTick } from "./vision";
 import { coachTick } from "./coach";
 import { goalReviewTick, mentorTick } from "./mentor";
 import { iowaitTick } from "./iowait";
@@ -734,6 +735,7 @@ async function services() {
         libraryTick();
         learningTick();
         learningSundayTick();
+        void visionTick().catch((e) => log("vision", t.id, e instanceof Error ? e.message : e));
         coachTick();
         mentorTick();
         goalReviewTick();
