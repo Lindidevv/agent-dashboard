@@ -153,7 +153,9 @@
 .vision-check[aria-pressed="true"] svg {
   transform: scale(1);
 }
+.vision-form :is(input,textarea,select,button) { scroll-margin-block: 86px 110px; }
 .vision-form {
+  scroll-margin-top: 85px;
   display: grid;
   gap: 15px;
   background: #151618;
@@ -222,6 +224,7 @@
     max-width: 60%;
     font-size: 14px;
   }
+  .dawn-cover:not(:has(.dawn-copy)) .horizon { right: 0; }
   .dawn-copy h1 {
     font-size: 3rem;
   }

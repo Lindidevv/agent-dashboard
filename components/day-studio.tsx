@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, useRef, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, Check, Pencil, Plus, ArrowUpRight } from "lucide-react";
@@ -14,9 +14,19 @@ function date(day: string, options: Intl.DateTimeFormatOptions) {
 export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]; week: Sample[]; owner: boolean; now: string; tz: string }) {
   const today = week[6].day;
   const router = useRouter();
+  const [edit, setEdit] = useState<Vision | null>();
+  const editor = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (edit === undefined) return;
+    const form = editor.current;
+    if (!form) return;
+    const bounds = form.getBoundingClientRect();
+    if (bounds.bottom > window.innerHeight - 90 || bounds.top < 70) {
+      form.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }
+  }, [edit]);
   const [items, setItems] = useState(initial);
   const [clock, setClock] = useState(now);
-  const [edit, setEdit] = useState<Vision | null>();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [pick, setPick] = useState(6);
@@ -145,7 +155,7 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
       </div>
       {edit !== undefined ? (
         <form
-          className="vision-form"
+          ref={editor} className="vision-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit({ ...Object.fromEntries(new FormData(e.currentTarget)), action: "save", id: edit?.id });

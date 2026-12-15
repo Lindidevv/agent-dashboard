@@ -360,7 +360,6 @@ function WeekStrip({ week, day, today, onPick }: { week: Board["week"]; day: str
             key={w.day}
             role="tab"
             aria-selected={active}
-            aria-label={`${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric" }).format(d)}: ${Math.round(w.ratio * 100)}% done`}
             onClick={() => onPick(w.day)}
             className={cn("press flex flex-col items-center gap-1 rounded-[14px] py-2 transition-colors", active ? "bg-hud/15 text-text" : "text-muted hover:bg-white/[0.04]")}
           >
@@ -368,6 +367,7 @@ function WeekStrip({ week, day, today, onPick }: { week: Board["week"]; day: str
             <Ring ratio={w.items ? w.ratio : 0} size={34} stroke={3} hue={w.ratio >= 1 ? 150 : 195} done={false}>
               <span className="tnum text-[12.5px] font-medium">{d.getUTCDate()}</span>
             </Ring>
+            <span className="sr-only">, {Math.round(w.ratio * 100)}% done</span>
           </button>
         );
       })}

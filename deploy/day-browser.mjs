@@ -133,14 +133,15 @@ try {
   await page.goto(base + "/calendar");
   await page.waitForLoadState("networkidle");
   await btn("Add vision").click();
-  await shot("form-phone");
+  await page.waitForTimeout(950);
+  const reminder = await page.getByLabel("Daily reminder").boundingBox();
+  assert.ok(reminder && reminder.y + reminder.height < page.viewportSize().height - 72);
+  await page.screenshot({path:path.join(dir, "form-phone.png")});
   await axe();
   assert.deepEqual(errors, []);
   console.log("Browser tests passed", dir);
 } catch (e) {
-  await browser?.contexts()[0]
-    .pages()[0]
-    .screenshot({ path: path.join(dir, "failure.png") });
+  await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: path.join(dir, "failure.png") }).catch(() => {});
   throw e;
 } finally {
   await browser?.close();
