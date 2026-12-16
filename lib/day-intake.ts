@@ -280,7 +280,11 @@ export function readDayNarrative(note: string) {
   return { items, unresolved, clarifications };
 }
 
-type Window = { start: number; end: number };
+type Window = { start: number; end: number; label?: string };
+export const dayWindowLabel = (title: string, start: number, end: number) =>
+  `“${title}” (${toHHMM(start)}–${end === 1440 ? "00:00 next day" : toHHMM(end)})`;
+export const overlappingDayWindow = (start: number, end: number, busy: Window[]) =>
+  busy.find((b) => b.end > b.start && start < b.end && end > b.start);
 export function scheduleDayItems(items: DayItem[], { now, workStart, workEnd, busy, covered = new Map<number, number>() }: {
   now: number; workStart: number; workEnd: number; busy: Window[]; covered?: Map<number, number>;
 }) {
@@ -289,9 +293,9 @@ export function scheduleDayItems(items: DayItem[], { now, workStart, workEnd, bu
   const blocks: DayPlacement[] = [];
   const left = new Map<number, string>();
   const available = (start: number, end: number) => end > start && start >= now && end <= 1440 &&
-    !occupied.some((b) => start < b.end && end > b.start);
+    !overlappingDayWindow(start, end, occupied);
   function place(index: number, start: number, end: number) {
-    occupied.push({ start, end });
+    occupied.push({ start, end, label: dayWindowLabel(items[index].title, start, end) });
     blocks.push({ index, start: toHHMM(start), end: toHHMM(end % 1440) });
   }
   // Reserve the times explicitly named before filling free time.
@@ -301,7 +305,10 @@ export function scheduleDayItems(items: DayItem[], { now, workStart, workEnd, bu
     if (!item.start || item.windowEnd) return;
     const start = minuteOf(item.start), end = item.exactEnd ? dayEndMinute(item.exactEnd) : start + item.minutes;
     if (available(start, end) && (!item.deadline || end <= minuteOf(item.deadline))) place(i, start, end);
-    else left.set(i, start < now ? "That time has passed" : "Requested time overlaps or does not fit");
+    else {
+      const conflict = overlappingDayWindow(start, end, occupied);
+      left.set(i, start < now ? "That time has passed" : conflict?.label ? `Requested time overlaps ${conflict.label}` : "Requested time overlaps or does not fit");
+    }
   });
   const flexible = items.map((item, i) => ({ item, i })).filter(({ item }) => (!item.start || item.windowEnd) && !item.uncertain && !item.already)
     .sort((a, b) => items.some((item) => item.sequence) ? a.i - b.i : (a.item.deadline ?? "24:00").localeCompare(b.item.deadline ?? "24:00") || (b.item.priority ?? 0) - (a.item.priority ?? 0));

@@ -345,3 +345,42 @@ test("an attached daypart disambiguates shorthand without rewriting explicit clo
   }
   assert.equal(localDayItem("From 09:35 to 10:20 in the evening, prepare the proposal")?.uncertain, true);
 });
+
+test("dictated back-to-back blocks save around free markers, but a real busy overlap names the event", async (t) => {
+  const date = "2026-12-16";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T14:00:00Z") });
+  const event = (id: string, summary: string, start: string, end: string, transparency?: string) => ({
+    id, summary, transparency,
+    start: { dateTime: date + "T" + start + "+01:00" },
+    end: { dateTime: date + "T" + end + "+01:00" },
+  });
+  eventsOverride = [
+    event("free", "Optional reminder", "16:15:00", "16:55:00", "transparent"),
+    event("zero", "Timestamp marker", "16:35:10", "16:35:10"),
+    event("busy", "Class", "17:00:00", "18:00:00"),
+  ];
+  t.after(() => { eventsOverride = undefined; });
+  syntheticTranscript = "From 16:00 to 16:30 review graph algorithms; from 16:30 to 17:00 write the specification";
+  const data = new FormData();
+  data.append("mode", "say");
+  data.append("audio", new Blob([Buffer.alloc(160_000, 11)], { type: "audio/mp4" }), "phone.m4a");
+  const spoken = await transcribe(new Request("http://fixture.test/api/transcribe", { method: "POST", body: data }));
+  assert.equal(spoken.status, 200);
+  const draft = await (await request({ note: (await spoken.json()).text })).json();
+  assert.deepEqual(draft.review.map((r: any) => [r.start, r.end, r.include]), [["16:00", "16:30", true], ["16:30", "17:00", true]]);
+  const before = writes.length;
+  const refused = await request({ draftId: draft.draftId, reviews: [draft.review[0], { ...draft.review[1], end: "17:01" }] });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /Class.*17:00.*18:00/);
+  assert.equal(writes.length, before);
+  const saved = await request({ draftId: draft.draftId, reviews: draft.review });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(readPlan(date)?.blocks.map((b) => [b.start, b.end]), [["16:00", "16:30"], ["16:30", "17:00"]]);
+  assert.equal((await saved.json()).calendar, "synced");
+  assert.deepEqual(writes.slice(before).map((e) => [e.start.dateTime, e.end.dateTime]), [
+    [date + "T16:00:00", date + "T16:30:00"], [date + "T16:30:00", date + "T17:00:00"],
+  ]);
+  const retry = await (await request({ note: syntheticTranscript })).json();
+  assert.deepEqual(Object.values(retry.left), ["Already on your calendar or plan", "Already on your calendar or plan"]);
+  assert.equal(retry.review.length, 0);
+});
