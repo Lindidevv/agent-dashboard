@@ -1,5 +1,5 @@
 import { agenda, calendarConnected, calendarReadable, dayString, type CalEvent } from "./calendar";
-import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, readDayNarrative, MAX_DAY_ITEMS, negatedDayAction, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
+import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, dayWindowLabel, overlappingDayWindow, readDayNarrative, MAX_DAY_ITEMS, negatedDayAction, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
 import { groqJSON } from "./groq";
 import { solJSON } from "./sol";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
@@ -73,12 +73,15 @@ const clockOn = (value: string, day: string, tz: string, roundEnd = false) => {
   return key < day ? 0 : key > day ? 1440 : minuteOf(localTime(d, tz)) + (roundEnd && (d.getUTCSeconds() || d.getUTCMilliseconds()) ? 1 : 0);
 };
 
-const busyEvents = (cal: CalendarContext) => cal.events.filter((e) => !e.allDay && !e.planned && eventOnDay(e, cal.today, cal.tz));
+const timedEvent = (e: CalEvent, cal: CalendarContext) =>
+  !e.allDay && Date.parse(e.end) > Date.parse(e.start) && eventOnDay(e, cal.today, cal.tz);
+const busyEvents = (cal: CalendarContext) => cal.events.filter((e) => timedEvent(e, cal) && !e.planned);
+const namedWindow = (title: string, start: number, end: number) => ({ start, end, label: dayWindowLabel(title, start, end) });
 const busyWindows = (cal: CalendarContext, current: DayPlan | null, now: Date) => [
-  ...activeBlocks(current).map((b) => ({ start: minuteOf(b.start), end: b.end > b.start ? minuteOf(b.end) : 1440 })),
-  ...cal.events.filter((e) => !e.allDay && eventOnDay(e, cal.today, cal.tz)
+  ...activeBlocks(current).map((b) => namedWindow(b.title, minuteOf(b.start), dayEndMinute(b.end))),
+  ...cal.events.filter((e) => timedEvent(e, cal) && !e.transparent
     && (!e.planned || Date.parse(e.start) <= now.getTime() && Date.parse(e.end) > now.getTime()))
-    .map((e) => ({ start: clockOn(e.start, cal.today, cal.tz), end: clockOn(e.end, cal.today, cal.tz, true) })),
+    .map((e) => namedWindow(e.title, clockOn(e.start, cal.today, cal.tz), clockOn(e.end, cal.today, cal.tz, true))),
 ];
 const linkedTask = (item: DayItem, todos: Todo[], day: string) => item.kind === "task"
   ? todos.find((t) => !t.done && t.day === day && dayItemKey(t.title) === dayItemKey(item.title)) : undefined;
@@ -121,10 +124,11 @@ export function validateDayReview(raw: unknown, base: ReturnType<typeof dayRevie
     const start = minuteOf(row.start), end = dayEndMinute(row.end);
     if (end <= start || (row.start === "00:00" && row.end === "00:00")) return { error: `The end of “${title}” must be after its start.` };
     if (start < cutoff) return { error: `“${title}” starts in the past. Change the time before saving.` };
-    if (busy.some((b) => start < b.end && end > b.start)) return { error: `“${title}” overlaps another block or calendar event. Change its time or leave it out.` };
+    const conflict = overlappingDayWindow(start, end, busy);
+    if (conflict) return { error: `“${title}” overlaps ${conflict.label}. Change its time or leave it out.` };
     const item = items[original.index], deadline = itemDeadline(item, linkedTask(item, todos, cal.today), cal.today);
     if (deadline && end > minuteOf(deadline)) return { error: `“${title}” ends after the task's deadline.` };
-    busy.push({ start, end });
+    busy.push(namedWindow(title, start, end));
     blocks.push({ index: original.index, title, start: row.start, end: row.end,
       edited: !original.include || title !== original.title || row.start !== original.start || row.end !== original.end });
   }
@@ -143,7 +147,7 @@ export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: 
   const schedulingItems = items.map((item, i) => {
     if (item.kind === "routine" && item.start && relevant.some((e) => appointmentKey(e.title) === appointmentKey(item.title)
       && clockOn(e.start, cal.today, cal.tz) === minuteOf(item.start) && clockOn(e.end, cal.today, cal.tz) === minuteOf(item.start) + item.minutes)) already.add(i);
-    if (item.kind === "routine" && item.start && active.some((b) => dayItemKey(b.title) === dayItemKey(item.title)
+    if (item.start && !item.windowEnd && active.some((b) => dayItemKey(b.title) === dayItemKey(item.title)
       && b.start === item.start && dayEndMinute(b.end) === minuteOf(item.start) + item.minutes)) already.add(i);
     return { ...item, deadline: itemDeadline(item, related[i], cal.today), already: already.has(i) };
   });

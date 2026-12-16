@@ -23,6 +23,7 @@ export type CalEvent = {
   link?: string;
   calendar: string;
   color?: string;
+  transparent?: boolean; // shown on the calendar, but marked Free
   planned?: boolean; // a time block written by "Plan my day"
 };
 
@@ -119,6 +120,7 @@ type GEvent = {
   reminders?: { useDefault?: boolean; overrides?: { method: string; minutes: number }[] };
   extendedProperties?: { private?: Record<string, string> };
   status?: string;
+  transparency?: string;
   summary?: string;
   description?: string;
   location?: string;
@@ -193,6 +195,7 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
         link: e.htmlLink,
         calendar: c.primary ? "Personal" : (c.summaryOverride ?? c.summary ?? ""),
         color: c.backgroundColor,
+        transparent: e.transparency === "transparent" || undefined,
         planned: !!e.extendedProperties?.private?.[PLAN_KEY],
       }));
     }),
@@ -217,7 +220,7 @@ export async function agenda(days = 2, { strict = false }: { strict?: boolean } 
           if (!res.ok) throw new Error("A secondary Google calendar is unavailable.");
           return (await res.json()) as CalendarPage<GEvent>;
         }, strict);
-        return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, calendar: a.email }));
+        return events.filter((e) => e.status !== "cancelled").map((e): CalEvent => ({ id: `${a.id}:${e.id}`, title: e.summary ?? "(busy)", start: e.start?.dateTime ?? e.start?.date ?? "", end: e.end?.dateTime ?? e.end?.date ?? "", allDay: !e.start?.dateTime, location: e.location, link: e.htmlLink, transparent: e.transparency === "transparent" || undefined, calendar: a.email }));
       }),
   );
   // 2026-12-07: one event, once. The same calendar reached twice (the main account also added as an

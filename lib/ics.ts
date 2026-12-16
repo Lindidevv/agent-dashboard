@@ -207,7 +207,8 @@ export function eventsFromIcs(text: string, fromMs: number, toMs: number, tz: st
     const startMs = s.isDate ? Date.parse(`${start}T00:00:00Z`) : Date.parse(start);
     const endMs = e.isDate ? Date.parse(`${end}T00:00:00Z`) : Date.parse(end);
     if (endMs <= fromMs || startMs >= toMs) return;
-    out.push({ id: `${prefix}:${id}`, title: item.summary || "(busy)", start, end, allDay: s.isDate, location: item.location || undefined, calendar });
+    const transparent = String(item.component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT";
+    out.push({ id: `${prefix}:${id}`, transparent: transparent || undefined, title: item.summary || "(busy)", start, end, allDay: s.isDate, location: item.location || undefined, calendar });
   };
   for (const m of masters.values()) {
     if (!m.startDate) continue;
