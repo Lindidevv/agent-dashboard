@@ -4,6 +4,8 @@ import { readGoals } from "@/lib/goals";
 import { applySay, cleanItems, parseSay, SAY_MAX, touchesDay, undoSay, type SayItem, type Undo } from "@/lib/say";
 import { tryFileLease } from "@/lib/async-file-lease";
 import { validRequestId, remembered, remember } from "@/lib/idempotency";
+import { syncDashboardTasks } from "@/lib/task-sync";
+import { ticktickConnected } from "@/lib/ticktick";
 import { guarded } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +33,9 @@ async function POST_(request: Request) {
         if (!items.length) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
         const results = await applySay(items);
         const refit = touchesDay(items.filter((_, i) => !results[i]?.error), coachNow().day);
+        if (ticktickConnected() && results.some((r) => !r.error && (r.kind === "task" || r.kind === "block"))) {
+          void syncDashboardTasks({ skipCalendar: true }).catch(() => {});
+        }
         if (rid) remember("say", rid, { results, refit });
         return NextResponse.json({ results, refit });
       } finally { release?.(); }

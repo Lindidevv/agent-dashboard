@@ -9,11 +9,15 @@ const clock = (minute: number) =>
 
 const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
 
-export function QuickBlock({ day, now, tz }: { day: string; now: string; tz: string }) {
+export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string; now: string; tz: string; defaultOpen?: boolean }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [title, setTitle] = useState("");
-  const [start, setStart] = useState("");
+  const [start, setStart] = useState(() => {
+    if (!defaultOpen) return "";
+    const next = Math.ceil(minutes(now) / 5) * 5;
+    return next < 1440 ? clock(next) : now;
+  });
   const [length, setLength] = useState(25);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -66,12 +70,12 @@ export function QuickBlock({ day, now, tz }: { day: string; now: string; tz: str
   }
 
   return (
-    <section id="quick-block" className="mt-5 scroll-mt-20 border-y border-line">
+    <section className="rounded-[14px] border border-line bg-white/[0.02] px-4">
       <button type="button" aria-expanded={open} disabled={saving} onClick={toggle}
-        className="group flex min-h-14 w-full items-center gap-3 py-2 text-left font-medium text-text hover:text-[#ffac77]">
-        <Clock3 size={18} className="text-[#ffac77]" />
-        Block time
-        <Plus size={20} className={`ml-auto motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-110 ${open ? "rotate-45" : ""}`} />
+        className="group flex min-h-12 w-full items-center gap-3 py-2 text-left text-sm font-medium text-text hover:text-hud">
+        <Clock3 size={17} className="text-hud" />
+        Add one time block
+        <Plus size={18} className={`ml-auto motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-110 ${open ? "rotate-45" : ""}`} />
       </button>
       <p role="status" className="text-sm text-muted empty:hidden">{saved}</p>
       {open && (
@@ -80,20 +84,20 @@ export function QuickBlock({ day, now, tz }: { day: string; now: string; tz: str
             <label className="block text-sm text-muted">
               Focus on
               <input required maxLength={200} placeholder="Write the first draft" value={title} onChange={e => setTitle(e.target.value)}
-                className="mt-1 block h-12 w-full rounded-xl border border-line bg-white/5 px-3 text-base text-text placeholder:text-muted" />
+                className="mt-1 block h-11 w-full rounded-xl border border-line bg-black/30 px-3 text-base text-text placeholder:text-faint" />
             </label>
             <div className="flex flex-wrap items-end gap-3">
               <label className="text-sm text-muted">
                 Start time
                 <input aria-label="Start time" required type="time" value={start} onChange={e => { resetError(); setStart(e.target.value); }}
-                  className="mt-1 block h-11 rounded-xl border border-line bg-white/5 px-3 text-base text-text [color-scheme:dark]" />
+                  className="mt-1 block h-11 rounded-xl border border-line bg-black/30 px-3 text-base text-text [color-scheme:dark]" />
               </label>
               <fieldset className="min-w-0 grow">
                 <legend className="mb-1 text-sm text-muted">Duration</legend>
                 <div className="grid grid-cols-4 gap-1">
                   {[15, 25, 45, 60].map(n => (
                     <button key={n} type="button" aria-pressed={length === n} onClick={() => { resetError(); setLength(n); }}
-                      className="min-h-11 rounded-xl border border-line px-2 text-sm text-muted hover:border-[#ffac77] aria-pressed:border-[#ffac77] aria-pressed:bg-[#ffac77]/10 aria-pressed:text-[#ffbc94] motion-safe:transition-transform motion-safe:active:scale-95">
+                      className="min-h-11 rounded-xl border border-line px-2 text-sm text-muted hover:border-hud aria-pressed:border-hud aria-pressed:bg-hud/15 aria-pressed:text-hud motion-safe:transition-transform motion-safe:active:scale-95">
                       {n} min
                     </button>
                   ))}
@@ -106,11 +110,11 @@ export function QuickBlock({ day, now, tz }: { day: string; now: string; tz: str
                 <span className="block text-xs">{tz}</span>
               </span>
               <button type="submit" disabled={!title.trim() || !start || end > 1439}
-                className="min-h-11 shrink-0 rounded-xl bg-[#ffac77] px-5 font-semibold text-[#21170f] disabled:opacity-60 motion-safe:transition-transform motion-safe:enabled:hover:-translate-y-0.5 motion-safe:active:scale-95">
+                className="min-h-11 shrink-0 rounded-xl bg-text px-5 font-semibold text-bg disabled:opacity-60 motion-safe:transition-transform motion-safe:enabled:hover:-translate-y-0.5 motion-safe:active:scale-95">
                 {saving ? "Saving…" : "Add block"}
               </button>
             </div>
-            {error && <p role="alert" className="text-sm text-[#ffbc94]">
+            {error && <p role="alert" className="text-sm text-warn">
               {error} {suggestion && <button type="button" onClick={() => { setStart(suggestion); resetError(); }}
                 className="min-h-10 underline underline-offset-4 hover:text-text">Use {suggestion}</button>}
             </p>}

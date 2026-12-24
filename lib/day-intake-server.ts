@@ -1,5 +1,5 @@
 import { agenda, calendarConnected, calendarReadable, dayString, type CalEvent } from "./calendar";
-import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, dayWindowLabel, overlappingDayWindow, readDayNarrative, MAX_DAY_ITEMS, negatedDayAction, scheduleDayItems, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
+import { actionableDayTitle, dayEndMinute, DAY_INTAKE_MAX, dayItemKey, dayWindowLabel, overlappingDayWindow, readDayNarrativeWithOrder, MAX_DAY_ITEMS, negatedDayAction, scheduleDayItems, stripReminderIntro, type DayItem, type DayPlacement, type DayReview } from "./day-intake";
 import { groqJSON } from "./groq";
 import { solJSON } from "./sol";
 import { activeBlocks, blockId, type DayPlan } from "./plan-store";
@@ -9,8 +9,20 @@ import type { Todo } from "./todos";
 
 export { DAY_INTAKE_MAX };
 
+const FILLER_STOP = new Set("a an the to of for and or in on at by with my me i it is be do get go make some all this that then also just really ought need want should have has will would can could um uh like basically actually please about from into today tomorrow sot neser dhe me te per ne".split(" "));
+function groundedInClause(title: string, clause: string): boolean {
+  const sourceWords = dayItemKey(clause).split(" ").filter((w) => w.length > 1 && !FILLER_STOP.has(w));
+  const titleWords = dayItemKey(title).split(" ").filter((w) => w.length > 1 && !FILLER_STOP.has(w));
+  if (!titleWords.length || !sourceWords.length) return false;
+  return titleWords.every((w) => {
+    const stem = w.slice(0, 5);
+    return sourceWords.some((sw) => sw === w || (stem.length >= 4 && sw.length >= 4 && (sw.startsWith(stem) || w.startsWith(sw.slice(0, 5)))));
+  });
+}
+
 export async function extractDayItems(note: string, day: string) {
-  const { items, unresolved, clarifications } = readDayNarrative(note);
+  const { items, itemOrders, unresolved, unresolvedOrders, clarifications } = readDayNarrativeWithOrder(note);
+  const positioned: { item: DayItem; pos: number; order: number }[] = items.map((item, order) => ({ item, pos: itemOrders[order] ?? order, order }));
   // The local path handles explicit clocks and common action phrases without a provider. Unclear
   // chunks get one bounded pass through the existing providers, never guessed into the calendar.
   if (unresolved.length) {
@@ -24,21 +36,22 @@ export async function extractDayItems(note: string, day: string) {
       if (!x || !Number.isInteger(x.index) || read.has(x.index) || typeof x.title !== "string" || x.kind !== "task") continue;
       const quote = unresolved[x.index];
       // Never allow a model to override explicit clocks, date intent or negation.
-      if (!quote || negatedDayAction(quote) || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(quote)) continue;
+      const guardText = quote ? stripReminderIntro(quote) : "";
+      if (!quote || negatedDayAction(quote) || /(?:\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b)|\b(?:tomorrow|yesterday|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|nes[ëe]r|dje|ndoshta|maybe|might|don['’]t|won['’]t|not|nuk|mos|anulo|or[ëe]|shkuar)\b/iu.test(guardText)) continue;
       const title = x.title.trim().replace(/\s+/g, " ");
-      const source = dayItemKey(quote);
-      // Retain the writer's own language, and require the proposed title to come from their words.
+      // Retain the writer's own language, and require every content word of the proposed title to come from their words.
       if (title.length > 110 || title.split(" ").length > 16 || !actionableDayTitle(title)
-        || !(` ${source} `).includes(` ${dayItemKey(title)} `)
+        || !groundedInClause(title, quote)
         || /\b(?:from|at|by|until|till|prej|nga|deri)\s+\d/i.test(quote)) continue;
-      items.push({ kind: "task", title, quote, minutes: Math.max(5, Math.min(240, Math.round(Number(x.minutes) || 30))) });
+      positioned.push({ item: { kind: "task", title, quote, minutes: Math.max(5, Math.min(240, Math.round(Number(x.minutes) || 30))) }, pos: unresolvedOrders[x.index] ?? Number.MAX_SAFE_INTEGER, order: positioned.length });
       read.add(x.index);
     }
     for (let i = unresolved.length - 1; i >= 0; i--) if (read.has(i)) unresolved.splice(i, 1);
   }
 
+  positioned.sort((a, b) => a.pos - b.pos || a.order - b.order);
   const seen = new Set<string>();
-  const kept = items.filter((i) => {
+  const kept = positioned.map((entry) => entry.item).filter((i) => {
     const key = `${i.kind}:${dayItemKey(i.title)}:${i.start ?? ""}`;
     if (!dayItemKey(i.title) || seen.has(key)) return false;
     seen.add(key);

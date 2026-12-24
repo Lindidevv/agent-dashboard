@@ -95,8 +95,8 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
                 : "Start with one small thing."}
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <a href="#quick-block" className="dawn-action">
-              Plan time <ArrowUpRight size={16} />
+            <a href="#plan" className="dawn-action">
+              Plan day <ArrowUpRight size={16} />
             </a>
             {owner && (
               <Link className="dawn-tool" href="/mirror">

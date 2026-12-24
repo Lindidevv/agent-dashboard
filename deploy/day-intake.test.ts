@@ -22,7 +22,11 @@ const { dayClauses, localDayItem, scheduleDayItems } = await import("../lib/day-
 const day = "2026-12-07", note = "07:30 breakfast; Study databases from 09:30 to 11:30; send the proposal by 16:00; Finish the trailer for 90 minutes";
 let readFails = false, writeFails = false, eventStart = "2026-12-07T12:00:00+01:00";
 let syntheticTranscript = "";
+let groqChatOverride: ((body: unknown) => unknown) | undefined;
 let eventsOverride: unknown[] | undefined;
+let ticktickFails = false;
+const ticktickRemote: Record<string, any> = {};
+let ticktickCreates = 0;
 const writes: Record<string, any>[] = [];
 const mirrored = new Map<string, Record<string, any>>();
 const realFetch = globalThis.fetch;
@@ -30,7 +34,29 @@ globalThis.fetch = (async (input, init) => {
   const url = new URL(String(input));
   if (url.hostname === "api.groq.com") {
     if (url.pathname.endsWith("/transcriptions")) return Response.json({ text: syntheticTranscript, segments: [{ start: 0, end: 20, text: syntheticTranscript, avg_logprob: -0.1, no_speech_prob: 0.01 }] });
+    if (groqChatOverride && url.pathname.endsWith("/chat/completions")) {
+      const content = JSON.stringify(groqChatOverride(JSON.parse(String(init?.body ?? "{}"))));
+      return Response.json({ choices: [{ message: { content } }] });
+    }
     return Response.json({}, { status: 429 });
+  }
+  if (url.hostname === "api.ticktick.com") {
+    if (ticktickFails) return Response.json({}, { status: 503 });
+    const u = url.pathname.split("/open/v1")[1];
+    if (u === "/project") return Response.json([]);
+    if (u === "/task/filter" || u?.endsWith("/data")) {
+      const open = Object.values(ticktickRemote).filter((r) => r.status !== 2);
+      return Response.json(u === "/task/filter" ? open : { tasks: open });
+    }
+    if (u === "/task" || u?.startsWith("/task/")) {
+      const b = JSON.parse(String(init?.body));
+      const id = b.id ?? `tt-${++ticktickCreates}`;
+      ticktickRemote[id] = { ...ticktickRemote[id], ...b, id, projectId: "inbox-intake", status: b.status ?? 0 };
+      return Response.json(ticktickRemote[id]);
+    }
+    const id = u?.split("/task/")[1];
+    if (init?.method === "DELETE") { delete ticktickRemote[id!]; return Response.json(null); }
+    return ticktickRemote[id!] ? Response.json(ticktickRemote[id!]) : Response.json({}, { status: 404 });
   }
   if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "stub", expires_in: 3600 });
   assert.equal(url.hostname, "www.googleapis.com");
@@ -383,4 +409,170 @@ test("dictated back-to-back blocks save around free markers, but a real busy ove
   const retry = await (await request({ note: syntheticTranscript })).json();
   assert.deepEqual(Object.values(retry.left), ["Already on your calendar or plan", "Already on your calendar or plan"]);
   assert.equal(retry.review.length, 0);
+});
+
+test("natural spoken durations, everyday verbs, spoken clock idioms, and don't-forget reminders parse accurately", () => {
+  assert.equal(localDayItem("Debug the TickTick sync for an hour")?.minutes, 60);
+  assert.equal(localDayItem("Clean my desk for 30 mins")?.minutes, 30);
+  assert.equal(localDayItem("Code the planner page for 1.5 hours")?.minutes, 90);
+  assert.equal(localDayItem("Test the calendar webhook for a half hour")?.minutes, 30);
+
+  const remindEn = localDayItem("Don't forget to submit the database assignment by 18:00");
+  assert.equal(remindEn?.title, "submit the database assignment");
+  assert.equal(remindEn?.deadline, "18:00");
+  assert.equal(remindEn?.kind, "task");
+
+  const remindSq = localDayItem("Mos harro me dorëzu detyrën e rrjetave");
+  assert.equal(remindSq?.kind, "task");
+  assert.match(remindSq?.title ?? "", /dorëzu detyrën e rrjetave/i);
+
+  // Real negations must still be dropped.
+  assert.equal(localDayItem("Don't submit the database assignment by 18:00"), undefined);
+  assert.equal(localDayItem("Mos dorëzo detyrën e rrjetave"), undefined);
+
+  // Spoken clock idioms
+  assert.equal(localDayItem("Study networking at half past 2pm")?.start, "14:30");
+  assert.equal(localDayItem("Review slides at quarter past 10am")?.start, "10:15");
+  assert.equal(localDayItem("Call mentor at quarter to 5pm")?.start, "16:45");
+  assert.equal(localDayItem("Review notes at quarter to 12pm")?.start, "11:45");
+  assert.equal(localDayItem("Finish reading at quarter to 12am")?.start, "23:45");
+  assert.equal(localDayItem("Study algorithms at half past 14")?.start, "14:30");
+
+  // Single-letter h/m units must never corrupt normal titles ("a H.264", "a M2 chip"),
+  // and 2-letter verbs must not match prose words ("Done with everything", "Economics").
+  const h264 = localDayItem("Fix a H.264 decoder bug");
+  assert.equal(h264?.title, "Fix a H.264 decoder bug");
+  assert.equal(h264?.minutes, 60);
+  const m2 = localDayItem("Test a M2 chip benchmark");
+  assert.equal(m2?.title, "Test a M2 chip benchmark");
+  assert.equal(localDayItem("Done with everything for now"), undefined);
+  assert.equal(localDayItem("Does anyone know what happened"), undefined);
+});
+
+test("LLM fallback grounds concise titles against filler-heavy speech, rejects hallucinations, and keeps transcript order", async (t) => {
+  const { extractDayItems } = await import("../lib/day-intake-server");
+  groqChatOverride = () => ({
+    items: [
+      { index: 0, title: "Organize lecture slides", kind: "task", minutes: 45 },
+      { index: 1, title: "Install application tomorrow", kind: "task", minutes: 30 },
+    ],
+  });
+  t.after(() => { groqChatOverride = undefined; });
+  const result = await extractDayItems(
+    "From 09:00 to 10:00 study algorithms. I really ought to, um, organize all of my lecture slides. I had a chat about it. From 14:00 to 15:00 review databases.",
+    "2026-12-16",
+  );
+  assert.deepEqual(result.items.map((i) => i.title), [
+    "study algorithms",
+    "Organize lecture slides",
+    "review databases",
+  ]);
+  assert.equal(result.items[1].minutes, 45);
+});
+
+test("Whisper vocabulary includes TickTick and Google Calendar for consistent transcription", async () => {
+  const { sayVocabulary } = await import("../lib/say");
+  const vocab = sayVocabulary();
+  assert.match(vocab, /\bTickTick\b/);
+  assert.match(vocab, /\bGoogle Calendar\b/);
+});
+
+test("confirming a reviewed daily plan keeps edited titles consistent across Calendar and TickTick and retries TickTick cleanly", async (t) => {
+  const date = "2026-12-18";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T08:00:00Z") });
+  eventsOverride = [];
+  const ttFile = path.join(process.env.DATA_DIR!, "ticktick.json");
+  fs.writeFileSync(ttFile, JSON.stringify({ client_id: "fixture", client_secret: "fixture", access_token: "fixture" }));
+  t.after(() => {
+    eventsOverride = undefined;
+    ticktickFails = false;
+    fs.rmSync(ttFile, { force: true });
+  });
+
+  const draft = await (await request({
+    note: "From 10:00 to 11:00 fix TikTok sync; from 11:30 to 12:30 write networking notes",
+  })).json();
+  assert.equal(draft.ticktickConnected, true);
+
+  // User fixes misheard "TikTok" -> "TickTick" and excludes the second task from TickTick/Calendar.
+  const fixedTitle = "Fix TickTick sync";
+  const firstBlock = { ...draft.review[0], title: fixedTitle };
+  ticktickFails = true;
+  const firstSave = await request({
+    draftId: draft.draftId,
+    reviews: [firstBlock],
+    tasks: [
+      { index: 0, title: fixedTitle, include: true, priority: 3 },
+      { index: 1, include: false },
+    ],
+  });
+  assert.equal(firstSave.status, 200);
+  const firstReceipt = await firstSave.json();
+  assert.equal(firstReceipt.calendar, "synced");
+  assert.equal(firstReceipt.ticktick, "pending");
+  assert.equal(firstReceipt.tasks, 1);
+  assert.equal(firstReceipt.blocks, 1);
+
+  const savedTodos = listTodos().filter((x) => x.day === date);
+  assert.deepEqual(savedTodos.map((x) => [x.title, x.priority]), [[fixedTitle, 3]]);
+  assert.equal(readPlan(date)?.blocks.at(-1)?.title, fixedTitle);
+
+  // Retry the same draftId once TickTick recovers: syncs TickTick without duplicating local tasks or Google events.
+  const writesBeforeRetry = writes.length;
+  ticktickFails = false;
+  const retrySave = await request({ draftId: draft.draftId, reviews: [firstBlock] });
+  assert.equal(retrySave.status, 200);
+  const retryReceipt = await retrySave.json();
+  assert.equal(retryReceipt.calendar, "synced");
+  assert.equal(retryReceipt.ticktick, "synced");
+  assert.equal(writes.length, writesBeforeRetry);
+  assert.equal(listTodos().filter((x) => x.day === date).length, 1);
+  const syncedRemote = Object.values(ticktickRemote).find((r) => r.title === fixedTitle);
+  assert.ok(syncedRemote, "edited title must exist in TickTick");
+  assert.equal(syncedRemote.priority, 5);
+  assert.match(syncedRemote.content, /10:00–11:00/);
+});
+
+test("intake rejects blocks for excluded tasks and never reports TickTick synced while rate-limited", async (t) => {
+  const date = "2026-12-19";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T08:00:00Z") });
+  eventsOverride = [];
+  const ttFile = path.join(process.env.DATA_DIR!, "ticktick.json");
+  const syncFile = path.join(process.env.DATA_DIR!, "task-sync.json");
+  fs.writeFileSync(ttFile, JSON.stringify({ client_id: "fixture", client_secret: "fixture", access_token: "fixture" }));
+  t.after(() => {
+    eventsOverride = undefined;
+    fs.rmSync(ttFile, { force: true });
+    fs.rmSync(syncFile, { force: true });
+  });
+
+  const draft = await (await request({
+    note: "From 10:00 to 10:45 polish the README",
+  })).json();
+
+  // Including a block whose task was explicitly excluded must be rejected cleanly (no silent Todo resurrection).
+  const bad = await request({
+    draftId: draft.draftId,
+    reviews: [draft.review[0]],
+    tasks: [{ index: 0, include: false }],
+  });
+  assert.equal(bad.status, 409);
+  assert.equal(listTodos().filter((x) => x.day === date).length, 0);
+
+  // Pre-existing TickTick rate limit (error keyed under an unrelated task) must keep receipt.ticktick = "pending".
+  fs.writeFileSync(syncFile, JSON.stringify({
+    retryAt: Date.now() + 60_000,
+    errors: { "t-other": "TickTick is rate limiting requests." },
+    tasks: {},
+  }));
+  const saved = await request({
+    draftId: draft.draftId,
+    reviews: [draft.review[0]],
+    tasks: [{ index: 0, include: true, title: "Polish the README" }],
+  });
+  assert.equal(saved.status, 200);
+  const receipt = await saved.json();
+  assert.equal(receipt.calendar, "synced");
+  assert.equal(receipt.ticktick, "pending");
+  assert.match(receipt.ticktickError ?? "", /rate limit|sync/i);
 });

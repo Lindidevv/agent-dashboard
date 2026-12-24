@@ -105,33 +105,37 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
       {nowItems.length > 0 && <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />}
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
-      {/* 2026-12-07, distilled: say it → your day (calendar + plan, one timeline) → the list (habits,
-          tasks with their times, goals). Everything else folds away below. */}
+      {/* Clean, voice-first Today flow: daily planner (voice -> Google Calendar + TickTick) ->
+          your timeline -> today's board. Secondary tools live quietly below. */}
       <OpenHash />
-      <SayIt />
-      <TaskSync />
+      <PlanDay canWrite={google} ticktickConnected={ticktick} owner={isOwner()} planned={planned} initialNote={replan} />
+      {isOwner() && <TaskSync />}
 
-      <QuickBlock day={t.today} now={nowClock} tz={t.tz} />
-        <DayTimeline
-          day={t.today}
-          tz={t.tz}
-          now={nowClock}
-          blocks={blocks}
-          events={schedule.map((e) => ({ id: `${e.id}-${e.calendar}`, title: e.title, start: e.start, end: e.end, allDay: e.allDay, link: e.link, location: e.location, calendar: e.calendar, color: e.color }))}
-          tasks={Object.fromEntries(listTodos().map((x) => [x.id, { title: x.title, done: x.done }]))}
-          unplanned={unplanned}
-          leftMin={leftMin}
-          freeMin={freeMin}
-          dayEnd={dayEnd}
-          overflow={overflow}
-        />
-      <AutopilotStrip initial={readAutopilot(t.today)} enabled={autopilotEnabled()} highlight={autopilot} />
+      <DayTimeline
+        day={t.today}
+        tz={t.tz}
+        now={nowClock}
+        blocks={blocks}
+        events={schedule.map((e) => ({ id: `${e.id}-${e.calendar}`, title: e.title, start: e.start, end: e.end, allDay: e.allDay, link: e.link, location: e.location, calendar: e.calendar, color: e.color }))}
+        tasks={Object.fromEntries(listTodos().map((x) => [x.id, { title: x.title, done: x.done }]))}
+        unplanned={unplanned}
+        leftMin={leftMin}
+        freeMin={freeMin}
+        dayEnd={dayEnd}
+        overflow={overflow}
+      />
 
       <DayBoard initial={board()} />
 
       <div className="mt-10 flex flex-col gap-1 border-t border-line pt-4">
-        <Fold id="plan" label="Re-plan with a note" open={!!replan}>
-          <PlanDay canWrite={google} planned={planned} initialNote={replan} />
+        <Fold id="quick-block" label="Block one time slot manually">
+          <QuickBlock day={t.today} now={nowClock} tz={t.tz} defaultOpen />
+        </Fold>
+        <Fold id="say" label="Quick capture (goals, habits, or events)">
+          <SayIt />
+        </Fold>
+        <Fold id="autopilot" label="Autopilot" open={!!autopilot}>
+          <AutopilotStrip initial={readAutopilot(t.today)} enabled={autopilotEnabled()} highlight={autopilot} />
         </Fold>
         <Fold label="Push tasks to tomorrow">
           <PushTomorrow tasks={tasks.map((x) => ({ id: x.id, title: x.title, overdue: t.todos.overdue.includes(x) }))} tomorrow={addDays(t.today, 1)} />
@@ -158,19 +162,15 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
             </Panel>
           </Fold>
         )}
+        {isOwner() && !ticktick && (
+          <Fold id="ticktick-connect" label="Connect TickTick developer app" open={!!ticktick_error}>
+            <TickTickConnect callback={callback} error={ticktick_error} />
+          </Fold>
+        )}
         <p className="tnum px-1 pt-2 text-xs text-faint">
           This week: {stats.weekDays} day{stats.weekDays === 1 ? "" : "s"} planned · {stats.percent}% of blocks ticked{stats.streak > 0 ? ` · ${stats.streak}-day streak` : ""}
         </p>
       </div>
-
-      {!ticktick && (
-        <details className="mt-8 text-sm text-muted">
-          <summary className="cursor-pointer px-1 text-xs text-faint hover:text-text">Import tasks from TickTick</summary>
-          <div className="mt-3">
-            <TickTickConnect callback={callback} error={ticktick_error} />
-          </div>
-        </details>
-      )}
 
     </div>
   );

@@ -14,10 +14,10 @@ const anchors = (s: string) => [...s.matchAll(new RegExp(rangeSource, "gi"))]
   .filter((p) => p.index === 0 || /^(?:from|prej|nga)\b/i.test(p[0]) || /[:ap]/i.test(p[1]) || /[:ap]/i.test(p[2]));
 const at = new RegExp(`(?:\\b(?:at|from|ora|orën|oren|or[ëe]n)\\s+|n[ëe]\\s+(?:or[ëe](?:n|s)?\\s+)?)(${time})(?![\\d:])`, "i");
 const deadline = new RegExp(`(?:\\bby\\s+|\\bdeadline\\s*:?\\s*|\\bderi(?:\\s+n[ëe])?\\s+(?:or[ëe](?:n|s)?\\s+)?)(${time})(?![\\d:])`, "i");
-const duration = /(?:\bfor\s+|\bp[ëe]r\s+)?\b(\d+(?:[.,]\d+)?|one|two|three|four|half(?: an)?|nj[ëe]|dy|tre|tri|kat[ëe]r|gjysm[ëe])\s*(hours?|hrs?|h|min(?:utes?)?|m|or[ëe]|minuta?)(?!\p{L})/iu;
-const quantities: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, half: 0.5, "half an": 0.5, nje: 1, dy: 2, tre: 3, tri: 3, kater: 4, gjysme: 0.5 };
+const duration = /(?:\bfor\s+|\bp[ëe]r\s+)?\b(?:(\d+(?:[.,]\d+)?)\s*(hours?|hrs?|h|mins?|minutes?|m|or[ëe]|minuta?)|(a half|half(?: an)?|an|a|one|two|three|four|five|six|nj[ëe]|dy|tre|tri|kat[ëe]r|pes[ëe]|gjasht[ëe]|gjysm[ëe])\s*(hours?|hrs?|mins?|minutes?|or[ëe]|minuta?))(?!\p{L})/iu;
+const quantities: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5, "half an": 0.5, "a half": 0.5, nje: 1, dy: 2, tre: 3, tri: 3, kater: 4, pese: 5, gjashte: 6, gjysme: 0.5 };
 const routine = /^(?:wake(?: up)?|zgjoh(?:em|u)|me u zgju|sleep|shkoj me fjet|breakfast|lunch|dinner|m[ëe]ngjes|drek[ëe]|dark[ëe]|break|pushim|bus|catch (?:the )?bus|autobus|meeting|takim|appointment|dentist|doctor|mjek|lecture|ligj[ëe]rat[ëea]|class|exam|provim|get ready|travel|commute|go home|chill|eat)\b/iu;
-const namedTask = /^(?:study|finish|review|read|write|send|email|reply|call|work|build|fix|prepare|complete|edit|upload|deploy|host|finali[sz]e|journal|watch|start|withdraw|deposit|pay|buy|pick up|practice|train|gym|learn|m[ëe]so|studio|p[ëe]rfundo|kryej|lexo|shkruaj|d[ëe]rgo|telefono|puno|rregullo|p[ëe]rgatit|edito|paguaj|blej|ushtro|me |t[ëe] )/iu;
+const namedTask = /^(?:(?:study|finish|review|read|write|send|email|reply|call|work|build|fix|prepare|complete|edit|upload|deploy|host|finali[sz]e|journal|watch|start|withdraw|deposit|pay|buy|pick up|practice|train|gym|learn|code|debug|test|push|ship|design|plan|clean|do|make|create|update|check|submit|research|organi[sz]e|record|refactor|set up|setup|walk|run|cook|draft|outline|polish|implement|install|configure|sync|merge|apply|book|schedule|message|text|order|pack|wash|solve|m[ëe]so|studio|p[ëe]rfundo|kryej|lexo|shkruaj|d[ëe]rgo|telefono|puno|rregullo|p[ëe]rgatit|edito|paguaj|blej|ushtro|programo|testo|dizajno|planifiko|pastro|b[ëe]j|krijo|kontrollo|dor[ëe]z[ou]|hulumto|organizo|regjistro|vrapo|ec|gatuaj|apliko|rezervo|zgjidh)\b|me |t[ëe] )/iu;
 const otherDay = /\b(?:tomorrow|yesterday|next week|next monday|neser|nesër|dje|jav[ëe]n (?:tjet[ëe]r|e ardhshme))\b|\b\d{4}-\d{2}-\d{2}\b/iu;
 const invalidClock = /\b(?:[3-9]\d:[0-9]{2}|2[4-9]:[0-9]{2}|\d{1,2}:[6-9]\d)\b/;
 
@@ -36,9 +36,37 @@ const clockWords: Record<string, number> = { one:1, two:2, three:3, four:4, five
 const clockWordPattern = Object.keys(clockWords).map((word) => word.replace(/e/g, "[eë]")).join("|");
 const minuteWords: Record<string, string> = { fifteen: "15", thirty: "30", "forty five": "45", "forty-five": "45" };
 function normalizeSpokenClocks(note: string) {
-  const withWords = new RegExp(`(\\b(?:at|from|to|until|till|prej|nga|deri(?: n[ëe])?)(?:\\s+or[ëe]s?n?)?\\s+)(${clockWordPattern})(?:\\s+(fifteen|thirty|forty[- ]five))?(?=\\s|[,.!?;]|$)`, "giu");
   let unmarked = false;
-  const text = note.replace(withWords, (whole, prefix: string, hr: string, mins: string | undefined, offset: number, body: string) => {
+  // Normalize English spoken idioms ("half past 2pm", "quarter past 10am", "quarter to 5pm", "quarter to 12pm" = 11:45am).
+  const hourToken = `(\\d{1,2}|${clockWordPattern})`;
+  const idioms = new RegExp(`(\\b(?:at|from|to|until|till|by)\\s+)(half past|quarter past|quarter to)\\s+${hourToken}(\\s*[ap]\\.?m\\.?)?(?=\\s|[,.!?;]|$)`, "giu");
+  const withIdioms = note.replace(idioms, (_whole, prefix: string, idiom: string, rawHr: string, mer: string | undefined) => {
+    const parsed = /^\d+$/.test(rawHr) ? Number(rawHr) : clockWords[dayItemKey(rawHr)];
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 23) return _whole;
+    if (parsed > 12 && mer) return _whole;
+    if (!mer && parsed <= 12) unmarked = true;
+    const low = idiom.toLowerCase();
+    let h = parsed;
+    let mins = "30";
+    let suffix = mer ? mer.replace(/\s+/g, "").replace(/\./g, "").toLowerCase() : "";
+    if (low === "quarter past") mins = "15";
+    else if (low === "quarter to") {
+      mins = "45";
+      if (suffix) {
+        if (parsed === 12) {
+          h = 11;
+          suffix = suffix === "pm" ? "am" : "pm";
+        } else {
+          h = parsed === 1 ? 12 : parsed - 1;
+        }
+      } else {
+        h = parsed === 0 ? 23 : parsed === 1 ? 12 : parsed - 1;
+      }
+    }
+    return `${prefix}${h}:${mins}${suffix}`;
+  });
+  const withWords = new RegExp(`(\\b(?:at|from|to|until|till|prej|nga|deri(?: n[ëe])?)(?:\\s+or[ëe]s?n?)?\\s+)(${clockWordPattern})(?:\\s+(fifteen|thirty|forty[- ]five))?(?=\\s|[,.!?;]|$)`, "giu");
+  const text = withIdioms.replace(withWords, (whole, prefix: string, hr: string, mins: string | undefined, offset: number, body: string) => {
     // 'to one' is normally prose; only treat it as a clock after a likely range beginning.
     if (/^to\s/i.test(prefix) && !/\bfrom\s+(?:\d{1,2}(?::\d{2})?|[a-z]+(?:[- ](?:fifteen|thirty|forty[- ]five))?)(?:\s*[ap]m)?\s*$/i.test(body?.slice(Math.max(0, Number(offset) - 40), Number(offset)) ?? "")) return whole;
     if (!/^\s*[ap]\.?m\.?\b/i.test(body.slice(offset + whole.length))) unmarked = true;
@@ -110,11 +138,19 @@ function describeIntent(title: string): { title: string; kind?: "routine"; minut
 }
 
 const reasonBoundary = /\s+(?:because|so that|the reason|sepse)\b/iu;
-export const negatedDayAction = (text: string) => /\b(?:not|never|cannot|(?:don|won|shouldn|can|couldn|wouldn|didn|isn|aren|mustn)['’]t|nuk|mos|s['’](?=\p{L})|anulo)\b/iu.test(text.split(reasonBoundary)[0]);
+// Positive reminder intros ("don't forget to...", "mos harro me/të...") contain a negation token
+// syntactically but express a positive commitment. Strip them before checking negation.
+const reminderIntro = /^(?:~\s*)?(?:(?:please|also|and|then)\s+)*(?:(?:don['’]t|do not)\s+forget(?:\s+to)?|remember\s+to|make\s+sure\s+to|mos\s+harro(?:\s+(?:me|t[ëe]))?)\s+/iu;
+export const stripReminderIntro = (text: string) => text.replace(reminderIntro, text.startsWith("~") ? "~ " : "");
+export const negatedDayAction = (text: string) => {
+  const head = text.split(reasonBoundary)[0].replace(reminderIntro, "");
+  return /\b(?:not|never|cannot|(?:don|won|shouldn|can|couldn|wouldn|didn|isn|aren|mustn)['’]t|nuk|mos|s['’](?=\p{L})|anulo)\b/iu.test(head);
+};
 
 export function localDayItem(quote: string, after?: string): DayItem | undefined {
   const sourceQuote = quote;
-  const wordClock = normalizeSpokenClocks(quote.split(reasonBoundary)[0]);
+  const cleanedIntro = stripReminderIntro(quote);
+  const wordClock = normalizeSpokenClocks(cleanedIntro.split(reasonBoundary)[0]);
   quote = wordClock.text;
   // Use the action, not its rationale, for clocks and grammatical intent.
   const dateText = quote;
@@ -207,7 +243,9 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
   const ambiguousWordTime = !!(timing || until) && wordClock.unmarked && !daypart && !/[ap]m/i.test(timing?.[0] ?? until?.[0] ?? "");
   const needsClarification = ambiguous || ambiguousMidnightStart || conflictingDaypart || ambiguousWordTime;
   const adjusted = Number.isFinite(start) && start < 720 && !literal(timing?.[1] ?? "") && afternoon ? start + 720 : start;
-  const explicit = minutesMatch ? (quantities[dayItemKey(minutesMatch[1])] ?? Number(minutesMatch[1].replace(",", "."))) * (/^(?:h|or)/i.test(minutesMatch[2]) ? 60 : 1) : NaN;
+  const durQty = minutesMatch?.[1] ?? minutesMatch?.[3];
+  const durUnit = minutesMatch?.[2] ?? minutesMatch?.[4];
+  const explicit = durQty && durUnit ? (quantities[dayItemKey(durQty)] ?? Number(durQty.replace(",", "."))) * (/^(?:h|or)/i.test(durUnit) ? 60 : 1) : NaN;
   const guess = kind === "routine" ? /^(wake|zgjoh|bus|autobus|catch)/iu.test(title) ? 15 : 45
     : intent?.minutes ?? (/^(study|learn|work|build|prepare|finish|fix|deploy|studio|m[ëe]so|puno|p[ëe]rgatit|p[ëe]rfundo)/iu.test(title) ? 60 : /^journal\b/i.test(title) ? 15 : 30);
   // Adjust both ends of a phrase with a daypart, but never change an explicit AM/PM clock.
@@ -230,30 +268,38 @@ export function localDayItem(quote: string, after?: string): DayItem | undefined
 
 // Dictation often repeats a time range after a false start. Keep the task's subject and use the
 // clear restatement; never turn a contradictory AM/PM fragment into a second reservation.
-export function readDayNarrative(note: string) {
-  const items: DayItem[] = [], unresolved: string[] = [], clarifications: string[] = [];
+export function readDayNarrativeWithOrder(note: string) {
+  const items: DayItem[] = [], itemOrders: number[] = [], unresolved: string[] = [], unresolvedOrders: number[] = [], clarifications: string[] = [];
   let precedingEnd: string | undefined;
-  for (const clause of dayClauses(note)) {
+  const clauses = dayClauses(note);
+  for (let clauseIdx = 0; clauseIdx < clauses.length; clauseIdx++) {
+    const clause = clauses[clauseIdx];
     const remaining = /\b(?:I learned|I finished|I completed)\b.*?\b(two|three|\d+) lectures? that I have left\b.*?\balgorithms?\b/i.exec(clause);
     const item: DayItem | undefined = remaining ? {
       title: "Study remaining algorithms theory lectures", quote: clause, kind: "task", minutes: Math.max(45, Math.min(240, Number(quantities[remaining[1].toLowerCase()] ?? remaining[1]) * 45)),
       priority: 3, guessed: true, sequence: true, notes: "Cover the remaining theory lectures, not the ones already completed.",
     } : localDayItem(clause, precedingEnd);
     if (!item) {
-      if (!/^(?:~\s*)?(?:I need to|So|That[’']s it|That[’']s the (?:day|date) done)[.,\s]*$/i.test(clause)) unresolved.push(clause.replace(/^~ /, ""));
+      if (!/^(?:~\s*)?(?:I need to|So|That[’']s it|That[’']s the (?:day|date) done)[.,\s]*$/i.test(clause)) {
+        unresolved.push(clause.replace(/^~ /, ""));
+        unresolvedOrders.push(clauseIdx);
+      }
       continue;
     }
     const previous = items.at(-1);
     const study = /^(?:learn|study|revise|review)\b/i;
+    let order = clauseIdx;
     if (previous?.uncertain && item.start && study.test(previous.title) && /^(?:learn|study|revise|review)$/i.test(item.title)) {
       clarifications.push(`Used the later time range for “${previous.title}”. Check the time before saving.`);
       item.title = previous.title;
       item.quote = `${previous.quote}\n${item.quote}`;
       items.pop();
+      order = itemOrders.pop() ?? clauseIdx;
     }
     const title = conciseDayTitle(item.title);
     if (!title || !actionableDayTitle(title)) {
       unresolved.push(clause.replace(/^~ /, ""));
+      unresolvedOrders.push(clauseIdx);
       continue;
     }
     // Details stay in the item’s source text; only its action goes in Calendar.
@@ -264,8 +310,10 @@ export function readDayNarrative(note: string) {
       if (end < 1440) precedingEnd = toHHMM(end);
     } else if (item.sequence && precedingEnd) item.notBefore = precedingEnd;
     items.push(item);
+    itemOrders.push(order);
     if (/^wake up$/i.test(item.title) && item.start && /\b(?:get something to eat|eat breakfast)\b/i.test(clause) && /\b(?:get|be) ready\b/i.test(clause)) {
       items.push({ title: "Breakfast and get ready", quote: clause, kind: "routine", minutes: 30, guessed: true, sequence: true, movableRoutine: true, notBefore: precedingEnd });
+      itemOrders.push(order);
     }
   }
   const exam = /\b(?:test|exam) on (?:this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.exec(note);
@@ -277,6 +325,11 @@ export function readDayNarrative(note: string) {
         /practice exam questions/i.test(item.title) && /list of all the questions/i.test(note) ? "Use your question list and practice the actual exercises." : ""].filter(Boolean).join(" ");
     }
   }
+  return { items, itemOrders, unresolved, unresolvedOrders, clarifications };
+}
+
+export function readDayNarrative(note: string) {
+  const { items, unresolved, clarifications } = readDayNarrativeWithOrder(note);
   return { items, unresolved, clarifications };
 }
 

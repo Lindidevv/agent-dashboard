@@ -19,9 +19,13 @@ const file = () => path.join(dataDir(), "task-sync.json");
 const tz = () => userTz();
 const fields = ["title", "notes", "due", "priority", "done", "steps"] as const;
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const localFields = (t: Todo): TaskFields => ({ title: t.title, notes: t.notes ?? "", due: t.due ?? t.day, priority: t.priority, done: t.done, steps: t.subtasks.map((s) => ({ title: s.title, done: s.done })) });
+const normText = (s: string) => s.replace(/\r\n/g, "\n").trim();
+const localFields = (t: Todo): TaskFields => ({ title: normText(t.title), notes: normText(t.notes ?? ""), due: t.due ?? t.day, priority: t.priority, done: t.done, steps: t.subtasks.map((s) => ({ title: normText(s.title), done: s.done })) });
 const marker = (id: string) => `Dashboard task: ${id}`;
 const footer = "\n\n---\n";
+function stripManagedFooter(content: string): string {
+  return content.replace(/\r\n/g, "\n").replace(/(?:^|\n+)---\nDashboard task:[\s\S]*$/, "").trim();
+}
 function remoteFields(r: RawTask): TaskFields {
   const stamp = r.dueDate ?? r.startDate;
   let due = "";
@@ -31,7 +35,7 @@ function remoteFields(r: RawTask): TaskFields {
     due = dayString(zone, at);
     if (!r.isAllDay) due += "T" + new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
   }
-  return { title: r.title ?? "", notes: (r.content ?? "").split(footer + "Dashboard task:")[0], due, priority: r.priority === 5 ? 3 : r.priority === 3 ? 2 : r.priority === 1 ? 1 : 0, done: r.status === 2, steps: (r.items ?? []).map((s) => ({ title: s.title, done: s.status === 1 })) };
+  return { title: normText(r.title ?? ""), notes: stripManagedFooter(r.content ?? ""), due, priority: r.priority === 5 ? 3 : r.priority === 3 ? 2 : r.priority === 1 ? 1 : 0, done: r.status === 2, steps: (r.items ?? []).map((s) => ({ title: normText(s.title), done: s.status === 1 })) };
 }
 
 // Merge each field independently. When both sides changed the SAME field, the dashboard wins;
@@ -70,9 +74,9 @@ function bodyFor(t: Todo, f: TaskFields, schedule: string, projectId: string, r?
 }
 
 
-export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?: boolean; errors: Record<string, string> }> {
+export async function syncDashboardTasks(opts: { skipCalendar?: boolean } = {}): Promise<{ connected: boolean; busy?: boolean; errors: Record<string, string> }> {
   const connected = ticktickConnected();
-  if (!connected && !calendarConnected()) return { connected: false, errors: {} };
+  if (!connected && (opts.skipCalendar || !calendarConnected())) return { connected: false, errors: {} };
   const previousStatus = taskSyncStatus();
   if ((previousStatus.retryAt ?? 0) > Date.now()) return { connected, errors: previousStatus.errors };
   const release = tryFileLease("task-sync");
@@ -81,7 +85,7 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
   state.errors = {};
   delete state.retryAt;
   try {
-    if (calendarConnected()) {
+    if (!opts.skipCalendar && calendarConnected()) {
       const today = dayString(tz());
       const dir = path.join(dataDir(), "plans");
       for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.slice(0, 10) >= today) : []) {
@@ -97,7 +101,7 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
     for (const deleted of deletedTaskLinks()) {
       if (listTodos().some((t) => t.id === deleted.taskId)) continue;
       try {
-        const found = recovery.find((r) => (r.content ?? "").split("\n").includes(marker(deleted.taskId)));
+        const found = recovery.find((r) => (r.content ?? "").replace(/\r\n/g, "\n").split("\n").includes(marker(deleted.taskId)));
         const previous = state.tasks[deleted.taskId];
         const link = deleted.link ?? found ?? (previous ? { id: previous.remoteId, projectId: previous.projectId } : undefined);
         if (link) {
@@ -113,7 +117,14 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
       const f = remoteFields(r);
       return { id: r.id, projectId: r.projectId, title: f.title, content: f.notes, due: r.dueDate ?? r.startDate, allDay: !!r.isAllDay, priority: r.priority ?? 0 };
     }), dayString(tz()), tz());
-    for (const t of listTodos()) {
+    // Sync open, unlinked, and newer tasks first so today's dictated work never waits behind historical backlog.
+    const ordered = [...listTodos()].sort((a, b) =>
+      Number(a.done) - Number(b.done) ||
+      Number(!!a.ticktick) - Number(!!b.ticktick) ||
+      b.day.localeCompare(a.day) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+    for (const t of ordered) {
       try {
         const local = localFields(t);
         const prev = state.tasks[t.id];
@@ -122,14 +133,20 @@ export async function syncDashboardTasks(): Promise<{ connected: boolean; busy?:
         const details = JSON.stringify([t.estimateMin, t.link]);
         let r: RawTask | undefined;
         if (t.ticktick) {
-          const listed = recovery.find((r) => r.id === t.ticktick!.id);
+          const listed = recovery.find((x) => x.id === t.ticktick!.id);
+          // A settled completed task absent from open project data needs no per-task GET poll:
+          // if reopened in TickTick it reappears in `recovery` (listed), and if reopened or edited
+          // locally `t.done` or `equal(local, before.local)` changes immediately.
+          if (!listed && t.done && !t.ticktick.pending && before && before.local.done && before.remote.done && equal(local, before.local) && before.schedule === schedule && before.details === details) {
+            continue;
+          }
           r = listed ?? await getTask(t.ticktick.projectId, t.ticktick.id);
           // Deleted tasks can remain readable by ID. An open record missing from complete project
           // data is not safe to rewrite: that can resurrect work deliberately removed in TickTick.
           if (!listed && r.status !== 2) throw new Error("TickTick task is no longer listed in its project. Your local task is still saved.");
         }
         else {
-          const found = recovery.filter((r) => (r.content ?? "").split("\n").includes(marker(t.id)));
+          const found = recovery.filter((x) => (x.content ?? "").replace(/\r\n/g, "\n").split("\n").includes(marker(t.id)));
           if (found.length > 1) throw new Error("Multiple TickTick copies found; sync paused for this task.");
           r = found[0];
         }

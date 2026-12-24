@@ -176,3 +176,110 @@ test("a completion from TickTick also ends an active linked calendar session", a
  assert.equal(ended?.status, "done");
  assert.ok(ended?.doneAt);
 });
+
+test("settled completed tasks do not re-poll TickTick on every sync, yet reopening syncs both ways", async () => {
+ const doneTask = addTodo({ title: "Finished last week", day: day() });
+ await sync();
+ await finishTodo(doneTask.id);
+ await sync();
+ const id = listTodos()[0].ticktick!.id;
+ assert.equal(remote[id].status, 2);
+
+ let getCalls = 0;
+ const api = global.fetch;
+ global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  if (String(url).includes(`/task/${id}`) && (!init?.method || init.method === "GET")) getCalls++;
+  return api(url, init);
+ }) as typeof fetch;
+
+ // Settled done task must not burn a GET request every 30s.
+ await sync();
+ assert.equal(getCalls, 0);
+
+ // Reopening in TickTick makes it appear in open project data again -> immediately pulls open state.
+ remote[id].status = 0;
+ await sync();
+ assert.equal(listTodos()[0].done, false);
+
+ // Completing again and then reopening locally must also push back to TickTick.
+ remote[id].status = 2;
+ await sync();
+ assert.equal(listTodos()[0].done, true);
+ updateTodo(doneTask.id, { done: false });
+ await sync();
+ assert.equal(remote[id].status, 0);
+});
+
+test("open and today tasks sync before older backlog tasks when a rate limit interrupts", async () => {
+ const oldDone = addTodo({ title: "Old done task", day: "2026-11-01" });
+ updateTodo(oldDone.id, { done: true });
+ const todayNew = addTodo({ title: "Today priority task", day: day() });
+ let putCount = 0;
+ const api = global.fetch;
+ global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  if (String(url).endsWith("/open/v1/task") && init?.method === "POST") {
+   putCount++;
+   if (putCount === 2) return new Response("{}", { status: 429, headers: { "retry-after": "60" } });
+  }
+  return api(url, init);
+ }) as typeof fetch;
+
+ const res = await syncDashboardTasks();
+ assert.ok(Object.values(res.errors).some((e) => /rate limiting/.test(e)));
+ const fresh = listTodos().find((t) => t.id === todayNew.id)!;
+ assert.ok(fresh.ticktick, "today's open task must be synced before older done backlog");
+});
+
+test("TickTick trimming leading newlines or CRLF on managed content does not trigger retry loops", async () => {
+ const t = addTodo({ title: "Empty notes task", day: day() });
+ const api = global.fetch;
+ global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  const res = await api(url, init);
+  if (String(url).includes("/open/v1/task") && init?.method === "POST") {
+   for (const r of Object.values(remote)) {
+    if (typeof r.content === "string") r.content = r.content.trimStart().replace(/\n/g, "\r\n");
+   }
+  }
+  return res;
+ }) as typeof fetch;
+
+ await sync();
+ assert.equal(listTodos().find((x) => x.id === t.id)?.notes, undefined);
+ assert.equal(creates, 1);
+});
+
+test("a 404 on a stale project does not abort syncing Inbox and active tasks", async () => {
+ const existing = addTodo({ title: "Stale project task", day: day() });
+ applyTaskSync(existing.id, existing.updatedAt, { id: "missing-in-stale", projectId: "deleted-proj-99" });
+ const fresh = addTodo({ title: "Fresh inbox task", day: day() });
+ const api = global.fetch;
+ global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  if (String(url).includes("/project/deleted-proj-99/data")) return new Response("{}", { status: 404 });
+  return api(url, init);
+ }) as typeof fetch;
+
+ const res = await syncDashboardTasks();
+ assert.equal(res.errors.connection, undefined);
+ assert.ok(listTodos().find((x) => x.id === fresh.id)?.ticktick, "fresh task must still sync despite stale project 404");
+});
+
+test("a recently deleted cached TickTick project refreshes the cache and does not stall sync", async () => {
+ const first = addTodo({ title: "First task", day: day() });
+ let projectAlive = true;
+ const api = global.fetch;
+ global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = String(url).split("/open/v1")[1];
+  if (u === "/project") return new Response(JSON.stringify(projectAlive ? [{ id: "proj-temp", name: "Temp" }] : []), { status: 200 });
+  if (u === "/project/proj-temp/data") return projectAlive ? new Response(JSON.stringify({ tasks: [] }), { status: 200 }) : new Response("{}", { status: 404 });
+  return api(url, init);
+ }) as typeof fetch;
+
+ await sync();
+ assert.ok(listTodos().find((x) => x.id === first.id)?.ticktick);
+
+ // Project is deleted remotely while still in the 10-minute cache.
+ projectAlive = false;
+ const second = addTodo({ title: "Second task after project delete", day: day() });
+ await sync();
+ assert.ok(listTodos().find((x) => x.id === second.id)?.ticktick, "second task must sync after stale cached project is deleted");
+});

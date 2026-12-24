@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { dataDir, userTz } from "./tenant";
+import { dataDir, perTenant, userTz } from "./tenant";
 
 
 // TickTick Open API (developer.ticktick.com): Lind's planner app. Connected from the Today page:
@@ -69,6 +69,9 @@ export async function finishConnect(code: string, state: string) {
   const body = (await res.json().catch(() => null)) as { access_token?: string; error_description?: string } | null;
   if (!res.ok || !body?.access_token) throw new Error(`TickTick refused the sign-in (${body?.error_description ?? res.status}).`);
   write({ client_id: c.client_id, client_secret: c.client_secret, access_token: body.access_token });
+  const cached = cache();
+  cached.projCache = null;
+  cached.inboxId = null;
 }
 
 export class TickTickRateLimitError extends Error {
@@ -112,13 +115,17 @@ export type RawTask = {
   items?: { id?: string; title: string; status: number; sortOrder?: number }[];
 };
 
-let projCache: { at: number; names: Map<string, string> } | null = null;
-export async function projects(): Promise<{ id: string; name: string }[]> {
-  if (!projCache || Date.now() - projCache.at > 10 * 60_000) {
+const cache = perTenant(() => ({
+  projCache: null as { at: number; names: Map<string, string> } | null,
+  inboxId: null as string | null,
+}));
+export async function projects(force = false): Promise<{ id: string; name: string }[]> {
+  const state = cache();
+  if (force || !state.projCache || Date.now() - state.projCache.at > 10 * 60_000) {
     const list = await tt<{ id: string; name: string; closed?: boolean }[]>("/project");
-    projCache = { at: Date.now(), names: new Map((list ?? []).filter((p) => !p.closed).map((p) => [p.id, p.name])) };
+    state.projCache = { at: Date.now(), names: new Map((list ?? []).filter((p) => !p.closed).map((p) => [p.id, p.name])) };
   }
-  return [...projCache.names].map(([id, name]) => ({ id, name }));
+  return [...state.projCache.names].map(([id, name]) => ({ id, name }));
 }
 
 // TickTick stamps "2026-10-25T22:00:00+0000"; all-day dates are midnight in the task's zone.
@@ -141,18 +148,15 @@ function toTask(r: RawTask, names: Map<string, string>, tz: string): Task {
 
 const ttDate = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "+0000");
 
-// The real Inbox id ("inbox<userId>"), learnt from the tasks; "inbox" alone returns nothing on
-// /project/inbox/data for Lind's account.
-let inboxId: string | null = null;
-
 // Open tasks Lind should see today: overdue + due today, plus Inbox tasks with no date (the capture
 // pile). /task/filter with status open returns every open task (max 200) — /task/undone came back
 // empty even for tasks due today, so the split by date happens here.
 export async function openTasks(tz: string, today: string): Promise<{ overdue: Task[]; today: Task[]; inbox: Task[] }> {
   await projects();
-  const names = projCache!.names;
+  const state = cache();
+  const names = state.projCache!.names;
   const raw = (await tt<RawTask[]>("/task/filter", { method: "POST", body: JSON.stringify({ status: [0] }) })) ?? [];
-  inboxId = raw.find((r) => r.projectId?.startsWith("inbox"))?.projectId ?? inboxId;
+  state.inboxId = raw.find((r) => r.projectId?.startsWith("inbox"))?.projectId ?? state.inboxId;
   const all = raw.filter((r) => r.status !== 2).map((r) => toTask(r, names, tz));
   const dayOf = (t: Task) => (t.allDay ? t.due! : new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(t.due!)));
   const dated = all.filter((t) => t.due);
@@ -172,7 +176,7 @@ export async function completeTask(projectId: string, id: string) {
 }
 
 export async function createTask(d: TaskDraft, tz: string): Promise<{ id: string }> {
-  const body: Record<string, unknown> = { title: d.title, priority: d.priority, projectId: d.projectId ?? inboxId ?? "inbox", timeZone: tz };
+  const body: Record<string, unknown> = { title: d.title, priority: d.priority, projectId: d.projectId ?? cache().inboxId ?? "inbox", timeZone: tz };
   if (d.date) {
     if (d.time) {
       // Local wall time → UTC instant via the zone's offset on that day.
@@ -210,11 +214,25 @@ export const putTask = (body: Partial<RawTask> & { title: string; projectId: str
 // Project data avoids the filter endpoint's 200-task cap. The filter discovers the account's Inbox.
 export async function syncTasks(inboxIds: string[]): Promise<RawTask[]> {
   const filtered = await tt<RawTask[]>("/task/filter", { method: "POST", body: JSON.stringify({ status: [0] }) });
-  const ids = new Set([...(await projects()).map((p) => p.id), ...inboxIds, ...(filtered ?? []).map((t) => t.projectId)]);
+  let activeProjectIds = new Set((await projects()).map((p) => p.id));
+  let refreshed = false;
+  const ids = new Set([...activeProjectIds, ...inboxIds, ...(filtered ?? []).map((t) => t.projectId)]);
   const tasks = new Map((filtered ?? []).map((t) => [t.id, t]));
   for (const id of ids) {
-    const data = await tt<{ tasks?: RawTask[] }>(`/project/${encodeURIComponent(id)}/data`);
-    for (const t of data.tasks ?? []) tasks.set(t.id, t);
+    if (!id) continue;
+    try {
+      const data = await tt<{ tasks?: RawTask[] }>(`/project/${encodeURIComponent(id)}/data`);
+      for (const t of data.tasks ?? []) tasks.set(t.id, t);
+    } catch (e) {
+      if (!/TickTick: (?:400|404)$/.test(String(e))) throw e;
+      // If a cached project was deleted remotely, refresh the project list once and skip it if gone.
+      if (activeProjectIds.has(id) && !refreshed) {
+        refreshed = true;
+        activeProjectIds = new Set((await projects(true)).map((p) => p.id));
+      }
+      if (!activeProjectIds.has(id)) continue;
+      throw e;
+    }
   }
   return [...tasks.values()];
 }
