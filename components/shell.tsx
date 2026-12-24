@@ -8,18 +8,12 @@ import { useEffect, useState } from "react";
 import { AgentLogo } from "@/components/agent-logo";
 import { FocusBar } from "@/components/coach";
 import { NebulaCard, Orb } from "@/components/orb";
-// Loaded after the page is up (palette) or when first opened (voice, composer), so every
-// page's first load doesn't carry them.
 const CommandPalette = dynamic(() => import("@/components/command-palette").then((m) => m.CommandPalette), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice-mode").then((m) => m.VoiceMode), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
 const Composer = dynamic(() => import("@/components/composer").then((m) => m.Composer), { ssr: false, loading: () => <div className="h-40" aria-busy="true" /> });
-// The same event command-palette listens for (its OPEN_PALETTE), without pulling the palette in.
 const openPalette = () => window.dispatchEvent(new Event("agentic:open-palette"));
-import { AGENT_HEX, AGENT_LABELS, type AgentKey } from "@/lib/agents";
+import { AGENT_LABELS, type AgentKey } from "@/lib/agents";
 import { cn } from "@/lib/utils";
-
-// The OS frame: sidebar on desktop, top bar + thumb tab bar on the phone, and the Talk sheet that
-// any screen can open. Sections appear here as they ship (NAV is the single list).
 
 type NavItem = { href: string; label: string; icon: typeof House; badge?: boolean };
 
@@ -39,17 +33,13 @@ export const TOOLS: NavItem[] = [
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/website", label: "Website", icon: Globe },
 ];
-// Sections still being built in this release stay out of the nav until they exist.
 const LIVE = new Set(["/", "/inbox", "/room", "/chat", "/calendar", "/mirror", "/goals", "/buddy", "/memory", "/learning", "/website", "/agents", "/settings", "/more"]);
-
-// The coding-agent sections are the owner's alone; other accounts never see them.
 const OWNER_ONLY = new Set(["/mirror", "/", "/inbox", "/room", "/chat", "/agents", "/website"]);
 export type Me = { owner: boolean; name: string; setup?: boolean } | null;
 const visible = (owner: boolean) => (i: NavItem) => LIVE.has(i.href) && (owner || !OWNER_ONLY.has(i.href));
 
 const isActive = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
 
-// Badge count + which agents are working, polled once a minute (every 10 s while something runs).
 function useSystem(enabled: boolean) {
   const [s, setS] = useState<{ count: number; working: AgentKey[] }>({ count: 0, working: [] });
   useEffect(() => {
@@ -58,7 +48,6 @@ function useSystem(enabled: boolean) {
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       clearTimeout(timer);
-      // Nothing is polled while the tab is hidden; coming back refreshes at once.
       if (document.hidden) return;
       const b = await fetch("/api/inbox?count=1", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -91,27 +80,33 @@ function TalkSheet({ open, onClose, owner }: { open: boolean; onClose: () => voi
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center lg:items-center" role="dialog" aria-modal="true" aria-label="Talk to an agent">
-      <button aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/65 backdrop-blur-sm" />
-      <div className="rise panel brackets relative max-h-[92dvh] w-full max-w-lg overflow-x-hidden overflow-y-auto rounded-b-none bg-bg-raised/95 px-5 pt-4 pb-[calc(20px+env(safe-area-inset-bottom))] [overscroll-behavior:contain] lg:rounded-[var(--radius-panel)] lg:pb-6">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/15 lg:hidden" />
+      <button aria-label="Close" onClick={onClose} className="palette-scrim absolute inset-0 bg-[#0b0d09]/70 backdrop-blur-sm" />
+      <div className="rise panel brackets relative max-h-[92dvh] w-full max-w-lg overflow-x-hidden overflow-y-auto rounded-b-none bg-bg-raised/96 px-5 pt-4 pb-[calc(20px+env(safe-area-inset-bottom))] [overscroll-behavior:contain] lg:rounded-[var(--radius-panel)] lg:pb-6">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-text/15 lg:hidden" />
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold tracking-[-0.02em]">{mode === "talk" ? "Talk to the Core" : "Start a chat"}</h2>
+          <h2 className="font-display text-xl font-medium tracking-[-0.02em]">{mode === "talk" ? "Talk to the Core" : "Start a chat"}</h2>
           <div className="flex items-center gap-2">
             {owner && (
-            <div className="flex rounded-[12px] border border-line p-0.5 text-[13px]" role="tablist" aria-label="Talk or start a chat">
-              {(
-                [
-                  ["talk", "Talk"],
-                  ["chat", "New chat"],
-                ] as const
-              ).map(([k, l]) => (
-                <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn("h-8 rounded-[9px] px-3 transition-colors duration-200", mode === k ? "bg-text text-bg" : "text-muted hover:text-text")}>
-                  {l}
-                </button>
-              ))}
-            </div>
+              <div className="flex rounded-full border border-line bg-bg/60 p-0.5 text-[13px]" role="tablist" aria-label="Talk or start a chat">
+                {(
+                  [
+                    ["talk", "Talk"],
+                    ["chat", "New chat"],
+                  ] as const
+                ).map(([k, l]) => (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={mode === k}
+                    onClick={() => setMode(k)}
+                    className={cn("h-8 rounded-full px-3.5 transition-[background-color,color] duration-200 ease-[var(--ease-calm)]", mode === k ? "bg-text font-medium text-bg" : "text-muted hover:text-text")}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
             )}
-            <button onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-xl text-muted hover:bg-white/5 hover:text-text">
+            <button onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-full text-muted transition-colors hover:bg-panel-hi hover:text-text">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -130,27 +125,29 @@ function SideLink({ item, path, count }: { item: NavItem; path: string; count: n
       href={item.href}
       aria-current={on ? "page" : undefined}
       className={cn(
-        "relative flex h-10 items-center gap-3 rounded-[11px] px-3 text-sm transition-colors duration-200",
-        on ? "bg-white/[0.06] text-text shadow-[0_1px_0_rgb(255_255_255/0.06)_inset,0_0_0_1px_rgb(255_255_255/0.05)_inset]" : "text-muted hover:bg-white/[0.03] hover:text-text",
+        "group relative flex h-10 items-center gap-3 rounded-[12px] px-3 text-[14px] transition-[background-color,color,box-shadow] duration-250 ease-[var(--ease-calm)]",
+        on
+          ? "bg-hud/12 font-medium text-text shadow-[0_0_0_1px_rgb(150_184_133/0.22)_inset]"
+          : "text-muted hover:bg-panel-hi hover:text-text",
       )}
     >
-      {on && <span className="absolute top-1/2 -left-4 h-4 w-[2px] -translate-y-1/2 rounded-full bg-hud shadow-[0_0_10px_var(--color-hud)]" aria-hidden />}
-      <Icon className="h-[18px] w-[18px]" strokeWidth={on ? 2 : 1.75} />
+      {on && <span className="absolute top-1/2 -left-4 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-hud" aria-hidden />}
+      <Icon className={cn("h-[17px] w-[17px] transition-colors duration-250", on ? "text-hud" : "text-faint group-hover:text-text")} strokeWidth={on ? 2 : 1.75} />
       {item.label}
-      {item.badge && count > 0 && <span className="tnum ml-auto rounded-md bg-hermes/15 px-1.5 py-0.5 font-mono text-[11px] text-hermes">{count}</span>}
+      {item.badge && count > 0 && <span className="tnum ml-auto rounded-full bg-accent/18 px-2 py-0.5 font-mono text-[11px] text-accent">{count}</span>}
     </Link>
   );
 }
 
 function Brand({ working, me }: { working: AgentKey[]; me: Me }) {
   return (
-    <Link href={me?.owner ? "/" : "/calendar"} className="flex items-center gap-3 px-1">
-      <span className="relative h-9 w-9 overflow-hidden rounded-[11px] bg-[url(/media/nebula-loop.webp)] bg-cover bg-center shadow-[0_0_0_1px_rgb(214_170_255/0.3)_inset]">
+    <Link href={me?.owner ? "/" : "/calendar"} className="group flex items-center gap-3 px-1">
+      <span className="relative h-9 w-9 overflow-hidden rounded-[12px] border border-hud/30 bg-canopy shadow-[0_6px_18px_-8px_rgb(68_82_49/0.7)] transition-transform duration-300 ease-[var(--ease-calm)] group-hover:scale-[1.03]">
         <Orb state={working.length ? "thinking" : "idle"} className="absolute inset-[-3px]" />
       </span>
       <span className="leading-tight">
-        <span className="block text-[16px] font-semibold tracking-[-0.03em]">Agentic OS</span>
-        <span className="hud-label block !text-[9.5px]">{me?.owner ? "Lind · vps" : (me?.name ?? "")}</span>
+        <span className="font-display block text-[17px] font-medium tracking-[-0.02em] text-text">Agentic OS</span>
+        <span className="block text-[11.5px] text-faint">{me?.owner ? "Lind, personal studio" : (me?.name ?? "")}</span>
       </span>
     </Link>
   );
@@ -170,26 +167,29 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
     (path.startsWith("/jobs") || path.startsWith("/codex") || path === "/voice" ? "Chats" : path.startsWith("/agents/g") ? "Room" : path === "/more" ? "More" : path === "/focus" ? "Focus" : path === "/setup" ? "Setup" : "");
 
   return (
-    <div className="min-h-dvh lg:pl-[248px]">
+    <div className="min-h-dvh lg:pl-[256px]">
       <a href="#main" className="skip-link">
         Skip to content
       </a>
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-line bg-[#09090c]/80 px-4 py-5 backdrop-blur-xl lg:flex">
+      {/* Desktop botanical sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[256px] flex-col border-r border-line bg-bg-raised/90 px-4 py-5 backdrop-blur-xl lg:flex">
         <Brand working={working} me={me} />
-        <p className="hud-label mt-8 mb-2 px-3">Workspace</p>
-        <nav className="flex flex-col gap-0.5">
+        <p className="hud-label mt-7 mb-2 px-3">Workspace</p>
+        <nav className="flex flex-col gap-0.5" aria-label="Workspace">
           {workspace.map((i) => (
             <SideLink key={i.href} item={i} path={path} count={count} />
           ))}
         </nav>
 
-        {/* The Orb: tap to talk; it shows who's working right now. */}
+        {/* The Living Core: tap to speak, calmly shows who is active */}
         <button onClick={() => setTalk(true)} className="group relative mt-6 block w-full text-left" aria-label="Talk to the Core">
-          <NebulaCard state={working.length ? "thinking" : "idle"} className="h-[200px] w-full transition-transform duration-500 ease-[var(--ease-out-expo)] group-hover:scale-[1.015] group-active:scale-[0.985]">
-            <span className="hud-label absolute top-3 left-3 flex items-center gap-1.5 !text-[9.5px]">
-              <span className={cn("h-1.5 w-1.5 rounded-full", working.length ? "bg-ok shadow-[0_0_8px_var(--color-ok)]" : "bg-hermes/70")} />
-              {working.length ? `${working.length} working` : "core idle"}
+          <NebulaCard
+            state={working.length ? "thinking" : "idle"}
+            className="h-[192px] w-full transition-[transform,border-color,box-shadow] duration-500 ease-[var(--ease-calm)] group-hover:border-hud/40 group-active:scale-[0.985]"
+          >
+            <span className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full border border-line bg-bg-raised/75 px-2.5 py-0.5 text-[11px] font-medium text-muted backdrop-blur-md">
+              <span className={cn("h-1.5 w-1.5 rounded-full", working.length ? "bg-ok" : "bg-hud")} />
+              {working.length ? `${working.length} working` : "Core calm"}
             </span>
             {working.length > 0 && (
               <span className="absolute top-2.5 right-3 flex -space-x-1.5">
@@ -198,8 +198,8 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
                 ))}
               </span>
             )}
-            <span className="absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-[10px] border border-white/10 bg-black/45 px-3 py-2 text-xs text-text backdrop-blur-md transition-colors group-hover:border-white/20">
-              <Mic className="h-3.5 w-3.5 text-hermes" /> Ask me anything
+            <span className="absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-full border border-line-hi bg-bg-raised/85 px-3.5 py-2 text-xs text-text backdrop-blur-md transition-colors duration-250 group-hover:border-hud/45">
+              <Mic className="h-3.5 w-3.5 text-hud" /> Ask me anything
               <kbd className="ml-auto font-mono text-[10px] text-faint">voice</kbd>
             </span>
           </NebulaCard>
@@ -208,7 +208,7 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
         {tools.length > 0 && (
           <>
             <p className="hud-label mt-6 mb-2 px-3">Tools</p>
-            <nav className="flex flex-col gap-0.5">
+            <nav className="flex flex-col gap-0.5" aria-label="Tools">
               {tools.map((i) => (
                 <SideLink key={i.href} item={i} path={path} count={count} />
               ))}
@@ -219,9 +219,11 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
         <div className="mt-auto border-t border-line pt-3">
           <SideLink item={{ href: "/settings", label: "Settings", icon: Settings }} path={path} count={0} />
           <div className="mt-2 flex items-center gap-3 px-3 py-2">
-            <span className="grid h-8 w-8 place-items-center rounded-[10px] bg-[linear-gradient(135deg,var(--color-claude),var(--color-hermes))] text-sm font-semibold text-bg">{(me.name || "?").slice(0, 1).toUpperCase()}</span>
+            <span className="grid h-8 w-8 place-items-center rounded-[10px] bg-[linear-gradient(135deg,var(--color-moss-light),var(--color-accent))] text-sm font-semibold text-bg">
+              {(me.name || "?").slice(0, 1).toUpperCase()}
+            </span>
             <span className="min-w-0 leading-tight">
-              <span className="block truncate text-sm">{me.name}</span>
+              <span className="block truncate text-sm text-text">{me.name}</span>
               <span className="block text-[11px] text-faint">Personal workspace</span>
             </span>
           </div>
@@ -229,34 +231,34 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
       </aside>
 
       {/* Top bar */}
-      <header className="sticky top-0 z-20 border-b border-line bg-bg/75 backdrop-blur-xl">
+      <header className="sticky top-0 z-20 border-b border-line bg-bg/82 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-[1180px] items-center gap-3 px-4 lg:px-8">
-          <Link href={owner ? "/" : "/calendar"} className="relative h-8 w-8 overflow-hidden rounded-[10px] bg-[url(/media/nebula-loop.webp)] bg-cover bg-center shadow-[0_0_0_1px_rgb(214_170_255/0.3)_inset] lg:hidden" aria-label="Home">
+          <Link href={owner ? "/" : "/calendar"} className="relative h-8 w-8 overflow-hidden rounded-[10px] border border-hud/30 bg-canopy lg:hidden" aria-label="Home">
             <Orb state={working.length ? "thinking" : "idle"} className="absolute inset-[-3px]" />
           </Link>
-          <p className="font-mono text-[12px] tracking-[0.06em]">
-            <span className="text-muted">agentic</span>
+          <p className="font-mono text-[12px] text-muted">
+            <span>agentic</span>
             <span className="px-1.5 text-faint">/</span>
-            <span className="text-text">{(crumb || "vps").toLowerCase()}</span>
+            <span className="text-text">{(crumb || "home").toLowerCase()}</span>
           </p>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1.5">
             <button
               onClick={openPalette}
               aria-label="Search and commands"
               aria-keyshortcuts="Control+K Meta+K"
-              className="flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-sm text-muted hover:bg-white/5 hover:text-text sm:border sm:border-line sm:pr-2 sm:pl-3"
+              className="press flex h-9 items-center gap-2 rounded-full px-3 text-sm text-muted hover:bg-panel-hi hover:text-text sm:border sm:border-line sm:bg-bg-raised/65 sm:pr-2.5 sm:pl-3.5"
             >
-              <Search className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+              <Search className="h-4 w-4 text-hud" strokeWidth={1.75} aria-hidden />
               <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden rounded-[6px] bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] text-faint sm:inline">⌘&nbsp;K</kbd>
+              <kbd className="hidden rounded-full bg-panel-hi px-2 py-0.5 font-mono text-[10.5px] text-faint sm:inline">⌘&nbsp;K</kbd>
             </button>
             {owner && (
-              <Link href="/chat" className="hidden h-9 items-center gap-2 rounded-[10px] px-3 text-sm text-muted hover:bg-white/5 hover:text-text md:flex">
+              <Link href="/chat" className="press hidden h-9 items-center gap-2 rounded-full px-3 text-sm text-muted hover:bg-panel-hi hover:text-text md:flex">
                 <MessageSquare className="h-4 w-4" strokeWidth={1.75} /> Chats
               </Link>
             )}
-            <button onClick={() => setTalk(true)} className="flex h-9 items-center gap-2 rounded-[10px] px-3 text-sm text-muted hover:bg-white/5 hover:text-text">
-              <Mic className="h-4 w-4" strokeWidth={1.75} /> Voice
+            <button onClick={() => setTalk(true)} className="press flex h-9 items-center gap-2 rounded-full border border-line bg-panel px-3.5 text-sm text-text hover:border-hud/35 hover:bg-panel-hi">
+              <Mic className="h-4 w-4 text-hud" strokeWidth={1.75} /> Voice
             </button>
           </div>
         </div>
@@ -264,19 +266,19 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
 
       {me.setup && path !== "/setup" && (
         <Link href="/setup" className="mx-auto mt-3 flex max-w-[1180px] items-center gap-2 px-4 text-sm text-hud lg:px-8">
-          <span className="h-1.5 w-1.5 rounded-full bg-hud shadow-[0_0_8px_var(--color-hud)]" aria-hidden />
+          <span className="h-1.5 w-1.5 rounded-full bg-hud" aria-hidden />
           Finish setting up your dashboard
           <ChevronRight className="h-4 w-4" aria-hidden />
         </Link>
       )}
       {path !== "/calendar" && path !== "/mirror" && <FocusBar />}
 
-      <main id="main" tabIndex={-1} className="pb-tabbar mx-auto max-w-[1180px] min-w-0 overflow-x-clip px-4 pt-4 outline-none lg:px-8">
+      <main id="main" tabIndex={-1} className="pb-tabbar mx-auto max-w-[1180px] min-w-0 overflow-x-clip px-4 pt-5 outline-none lg:px-8">
         {children}
       </main>
 
       {/* Phone tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[#09090c]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Main">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg-raised/94 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Main">
         <div className="mx-auto grid max-w-md grid-cols-7 items-end px-1">
           {(owner
             ? [
@@ -296,10 +298,9 @@ export function Shell({ children, me }: { children: React.ReactNode; me: Me }) {
             <button
               onClick={() => setTalk(true)}
               aria-label="Talk to an agent"
-              className="relative -mt-7 grid h-[60px] w-[60px] place-items-center overflow-hidden rounded-[18px] bg-black shadow-[0_0_0_1px_rgb(214_170_255/0.35)_inset,0_14px_30px_-10px_rgb(160_90_255/0.6)]"
+              className="press relative -mt-7 grid h-[58px] w-[58px] place-items-center overflow-hidden rounded-full border border-hud/40 bg-canopy shadow-[0_14px_30px_-10px_rgb(68_82_49/0.75)]"
             >
-              <span className="absolute inset-0 bg-[url(/media/nebula-loop.webp)] bg-cover bg-center opacity-80" aria-hidden />
-              <Orb state={working.length ? "thinking" : "idle"} className="absolute inset-[-6px]" />
+              <Orb state={working.length ? "thinking" : "idle"} className="absolute inset-[-5px]" />
             </button>
           </div>
           {[
@@ -322,37 +323,36 @@ function TabLink({ item, path, count }: { item: NavItem; path: string; count: nu
   const on = isActive(path, item.href);
   const Icon = item.icon;
   return (
-    <Link href={item.href} aria-current={on ? "page" : undefined} className={cn("relative flex flex-col items-center gap-1 py-2.5 text-[11px]", on ? "text-text" : "text-faint")}>
-      {on && <span className="absolute top-0 h-[2px] w-6 rounded-full bg-hud shadow-[0_0_10px_var(--color-hud)]" aria-hidden />}
-      <Icon className="h-[22px] w-[22px]" strokeWidth={on ? 2 : 1.6} />
+    <Link href={item.href} aria-current={on ? "page" : undefined} className={cn("relative flex flex-col items-center gap-1 py-2.5 text-[11px] transition-colors", on ? "text-text" : "text-faint")}>
+      {on && <span className="absolute top-0 h-[2px] w-6 rounded-full bg-hud" aria-hidden />}
+      <Icon className={cn("h-[21px] w-[21px]", on && "text-hud")} strokeWidth={on ? 2 : 1.65} />
       {item.label}
       {item.badge && count > 0 && (
-        <span className="tnum absolute top-1 left-1/2 ml-2 min-w-4 rounded-md bg-hermes px-1 text-center font-mono text-[10px] leading-4 font-semibold text-bg">{count > 99 ? "99+" : count}</span>
+        <span className="tnum absolute top-1 left-1/2 ml-2 min-w-4 rounded-full bg-accent px-1 text-center font-mono text-[10px] leading-4 font-semibold text-bg">{count > 99 ? "99+" : count}</span>
       )}
     </Link>
   );
 }
 
-// "More" page content on the phone: everything that isn't in the tab bar, as thumb-sized tiles.
 export function MoreLinks({ owner }: { owner: boolean }) {
   const inTabs = owner ? ["/", "/inbox", "/calendar", "/room", "/learning"] : ["/calendar", "/goals", "/buddy", "/memory", "/learning"];
   const items = [...WORKSPACE, ...TOOLS, { href: "/settings", label: "Settings", icon: Settings }].filter((i) => visible(owner)(i) && !inTabs.includes(i.href));
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-2 gap-2.5">
       {items.map((i) => {
         const Icon = i.icon;
         return (
-          <Link key={i.href} href={i.href} className="panel group flex min-h-[96px] flex-col justify-between !rounded-[16px] p-4 transition-colors hover:border-line-hi hover:bg-white/[0.04]">
+          <Link key={i.href} href={i.href} className="panel lift group flex min-h-[96px] flex-col justify-between !rounded-[18px] p-4">
             <Icon className="h-5 w-5 text-hud" strokeWidth={1.75} aria-hidden />
-            <span className="flex items-center justify-between text-[15px] font-medium">
+            <span className="flex items-center justify-between text-[15px] font-medium text-text">
               {i.label}
-              <ChevronRight className="h-4 w-4 text-faint transition-transform group-hover:translate-x-0.5" aria-hidden />
+              <ChevronRight className="h-4 w-4 text-faint transition-transform duration-250 ease-[var(--ease-calm)] group-hover:translate-x-0.5" aria-hidden />
             </span>
           </Link>
         );
       })}
-      <button onClick={openPalette} className="panel group col-span-2 flex min-h-14 items-center gap-3 !rounded-[16px] px-4 text-left text-sm text-muted hover:text-text">
-        <Search className="h-4 w-4 text-hud" aria-hidden /> Search everything or type a command…
+      <button onClick={openPalette} className="panel lift group col-span-2 flex min-h-14 items-center gap-3 !rounded-[18px] px-4 text-left text-sm text-muted hover:text-text">
+        <Search className="h-4 w-4 text-hud" aria-hidden /> Search everything or type a command...
       </button>
     </div>
   );

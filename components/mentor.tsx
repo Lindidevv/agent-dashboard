@@ -45,11 +45,11 @@ export function MentorOrders({ day, done, hasPlans }: { day: MentorDay | null; d
 
   return (
     <section id="orders" aria-labelledby="orders-title" className="panel relative scroll-mt-24 overflow-hidden p-5 sm:p-6">
-      <span className="pointer-events-none absolute -top-24 -left-20 h-56 w-56 rounded-full bg-[#f6b25e] opacity-[0.12] blur-3xl" aria-hidden />
+      <span className="pointer-events-none absolute -top-24 -left-20 h-56 w-56 rounded-full bg-accent opacity-[0.12] blur-3xl" aria-hidden />
       <div className="relative flex items-start justify-between gap-3">
         <div>
-          <p className="flex items-center gap-1.5 font-mono text-[10.5px] tracking-[0.18em] text-[#f6b25e] uppercase">
-            <Compass className="h-3.5 w-3.5" /> Your mentor · today&apos;s orders
+          <p className="flex items-center gap-1.5 text-xs font-medium text-accent">
+            <Compass className="h-3.5 w-3.5" /> Your mentor, today&apos;s orders
           </p>
           <h2 id="orders-title" className="mt-1.5 text-[1.5rem] leading-tight font-semibold tracking-[-0.03em]">
             {!day ? "No orders yet today." : left === 0 ? "All orders done. That's how it's built." : `${left} of ${day.orders.length} still to do.`}
@@ -57,7 +57,7 @@ export function MentorOrders({ day, done, hasPlans }: { day: MentorDay | null; d
         </div>
         {hasPlans && (
           <button onClick={() => void run("orders", () => post({ action: "orders" }))} disabled={!!busy} className="flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-line px-3 text-[12.5px] text-muted hover:text-text disabled:opacity-60">
-            {busy === "orders" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : day ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5 text-[#f6b25e]" />}
+            {busy === "orders" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : day ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5 text-accent" />}
             {day ? "New orders" : "Get today's orders"}
           </button>
         )}

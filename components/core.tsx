@@ -9,7 +9,7 @@ import { useEffect, useRef } from "react";
 
 type Props = { className?: string; energy?: number; tints?: string[]; density?: number; label?: string };
 
-const HUD: [number, number, number] = [169, 228, 245];
+const HUD: [number, number, number] = [150, 184, 133];
 
 function parse(c: string): [number, number, number] {
   const m = c.match(/^#([0-9a-f]{6})$/i);

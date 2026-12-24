@@ -17,9 +17,9 @@ import { CountUp } from "./motion";
 
 const fmt = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 const HORIZON: Record<string, { label: string; tone: string }> = {
-  now: { label: "Now", tone: "#e879c9" },
-  short: { label: "Short term", tone: "#b392f0" },
-  long: { label: "Long term", tone: "#7c98ff" },
+  now: { label: "Now", tone: "#df925c" },
+  short: { label: "Short term", tone: "#96b885" },
+  long: { label: "Long term", tone: "#7da9ba" },
 };
 
 // The share of the week gone (Mon 00:00 → Sun 24:00, counting today as half), so each goal can say
@@ -77,7 +77,7 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
     <div className="flex flex-col gap-6">
       {recap && (
         <section className="panel land relative overflow-hidden p-5" aria-label={`Recap for ${recap.day}`}>
-          <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(420px_160px_at_100%_0%,rgb(246_178_94/0.12),transparent_70%)]" aria-hidden />
+          <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(420px_160px_at_100%_0%,rgb(150_184_133/0.14),transparent_70%)]" aria-hidden />
           <div className="relative flex flex-wrap items-center gap-5">
             <ScoreRing score={recap.score} />
             <div className="min-w-0 flex-1">

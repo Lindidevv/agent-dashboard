@@ -33,7 +33,7 @@ export const widgetTheme = {
   ok: token("color-ok"), warn: token("color-warn"), bad: token("color-bad"),
   radius: parseInt(token("radius-panel")),
   // Key text sits brighter than the app's body text: the widget is read at arm's length.
-  bright: "#f7f7f9",
+  bright: "#f8f1e4",
 };
 const fonts = [
   { name: "Geist", file: "Geist-Regular.ttf", weight: 400 as const },

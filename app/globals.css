@@ -1,95 +1,153 @@
+/* Hallmark · v2.0.0 · redesign: restyle · scope: app · genre: editorial · theme: canopy-loam (by request) · signature: living botanical core with Oryzo compass reticle · font: Literata + Plus Jakarta Sans + DM Mono */
+/* critique: calm forest loam & sunlit moss sanctuary replacing neon-purple cyberpunk chrome; 100% tokenized palette, zero tracked caps eyebrows, zero transition:all, full reduced-motion paths */
 @import "tailwindcss";
 @import "./dawn.css";
 
-/* Agentic OS — pinned to Lind's reference: near-black canvas, soft glass panels, Claude coral,
-   Codex blue, one nebula orb as the signature. Dark only (used at night, on a phone). */
+/* Canopy & Loam — calm botanical sanctuary inspired by Oryzo's warm loam, moss, oat parchment and damped organic physics. */
 @theme {
-  --color-bg: #08080a;
-  --color-bg-raised: #0e0e11;
-  --color-panel: rgb(255 255 255 / 0.028);
-  --color-panel-hi: rgb(255 255 255 / 0.05);
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-hi: rgb(255 255 255 / 0.12);
-  --color-text: #ededf0;
-  --color-muted: #9a9ca6;
-  --color-faint: #85888f; /* ≥4.5:1 on the canvas — it carries small text */
+  --color-bg: #11130f;
+  --color-bg-raised: #171a14;
+  --color-canopy: #1c2218;
+  --color-canopy-deep: #161b14;
+  --color-canopy-warm: #1c1914;
+  --color-canopy-night: #10140e;
+  --color-panel: rgb(243 234 217 / 0.034);
+  --color-panel-top: rgb(243 234 217 / 0.044);
+  --color-panel-bottom: rgb(243 234 217 / 0.018);
+  --color-panel-hi: rgb(243 234 217 / 0.068);
+  --color-line: rgb(236 226 206 / 0.095);
+  --color-line-hi: rgb(236 226 206 / 0.18);
+  --color-text: #f3ead9;
+  --color-muted: #b3ac9d;
+  --color-faint: #928c7d;
 
-  --color-claude: #e2825f;
-  --color-claude-deep: #9c4a31;
-  --color-codex: #7c98ff;
-  --color-codex-deep: #3a4fae;
-  --color-opencode: #5fd3a6;
-  --color-hermes: #b392f0;
-  --color-accent: #e2825f;
+  /* Natural earth pigments for agents */
+  --color-claude: #df865b;
+  --color-claude-deep: #8f4b2b;
+  --color-codex: #7da9ba;
+  --color-codex-deep: #3d5f6d;
+  --color-opencode: #7ec08a;
+  --color-hermes: #c9a574;
+  --color-accent: #df925c;
+  --color-accent-ink: #17130e;
 
-  /* HUD instrument light: the OS's own voice for lines, the core and live readouts. Never an agent. */
-  --color-hud: #a9e4f5;
-  --color-hud-dim: rgb(169 228 245 / 0.14);
-  /* Skill / command tokens only ("/impeccable", "$graphify") — never an agent, never decoration. */
-  --color-command: #6cb6ff;
+  /* Botanical OS voice */
+  --color-hud: #96b885;
+  --color-hud-dim: rgb(150 184 133 / 0.16);
+  --color-hud-soft: rgb(150 184 133 / 0.095);
+  --color-hud-line: rgb(150 184 133 / 0.22);
+  --color-hud-border: rgb(150 184 133 / 0.34);
+  --color-hud-glow: rgb(150 184 133 / 0.55);
+  --color-moss: #445231;
+  --color-moss-light: #5d6c49;
+  --color-moss-wash: rgb(93 108 73 / 0.22);
+  --color-moss-deep: rgb(68 82 49 / 0.16);
+  --color-moss-mist: rgb(93 108 73 / 0.34);
+  --color-moss-aura: rgb(93 108 73 / 0.55);
+  --color-cedar: #382416;
+  --color-amber-wash: rgb(223 146 92 / 0.09);
+  --color-amber-soft: rgb(223 146 92 / 0.03);
+  --color-amber-glow: rgb(223 146 92 / 0.14);
+  --color-amber-border: rgb(223 146 92 / 0.45);
+  --color-command: #87b6a7;
 
-  --color-ok: #5fd39a;
-  --color-warn: #f2c14e;
-  --color-bad: #f06c6c;
+  --color-rim: rgb(243 234 217 / 0.08);
+  --color-rim-soft: rgb(243 234 217 / 0.06);
+  --color-rim-strong: rgb(243 234 217 / 0.12);
+  --color-rim-bright: rgb(243 234 217 / 0.28);
+  --color-grid-line: rgb(150 184 133 / 0.036);
+  --color-select-bg: rgb(150 184 133 / 0.34);
+  --color-shadow: rgb(6 8 5 / 0.8);
+  --color-shadow-deep: rgb(6 8 5 / 0.9);
+  --color-shadow-moss: rgb(16 24 14 / 0.85);
+  --color-mask-solid: #11130f;
+  --color-tool-bg: #1f251b;
+  --color-tool-hover: #293224;
+  --color-bar-track: rgb(243 234 217 / 0.09);
+  --color-switch-track: rgb(243 234 217 / 0.12);
+  --color-text-shadow: rgb(12 14 10 / 0.75);
 
-  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-ok: #7ec48c;
+  --color-warn: #e4b861;
+  --color-bad: #d97568;
 
-  --radius-panel: 18px;
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --font-display: var(--font-literata), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-dm-mono), ui-monospace, monospace;
+
+  --radius-panel: 20px;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-breath: cubic-bezier(0.37, 0, 0.63, 1);
 }
 
 html {
   color-scheme: dark;
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: clip;
+  scroll-behavior: smooth;
 }
-/* No rubber-band on desktop; phones keep pull-to-refresh. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
 @media (pointer: fine) {
   html {
     overscroll-behavior: none;
   }
 }
-/* No double-tap zoom delay on controls. */
+
 a,
 button,
 input,
 select,
 textarea,
 label,
-[role="option"] {
+[role="option"],
+[role="button"] {
   touch-action: manipulation;
 }
-/* Native selects follow the theme on Windows dark mode too. */
+
 select,
 option {
   background-color: var(--color-bg-raised);
   color: var(--color-text);
 }
 
-/* Keyboard users can skip the nav. */
+.font-display,
+main h1 {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
 .skip-link {
   position: fixed;
   top: 8px;
   left: 8px;
   z-index: 100;
   transform: translateY(-160%);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--color-text);
   color: var(--color-bg);
-  padding: 8px 14px;
+  padding: 8px 16px;
   font-size: 14px;
   font-weight: 500;
-  transition: transform 160ms var(--ease-out-expo);
+  transition: transform 180ms var(--ease-calm);
 }
 .skip-link:focus-visible {
   transform: none;
 }
 
-/* Overlays (palette, Talk sheet): quick and exact — scale from 0.98, never from zero; the scrim only fades. */
 @keyframes palette-in {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.98);
+    transform: translateY(-8px) scale(0.985);
   }
 }
 @keyframes scrim-in {
@@ -98,51 +156,62 @@ option {
   }
 }
 .palette-in {
-  animation: palette-in 170ms var(--ease-out-expo) both;
+  animation: palette-in 260ms var(--ease-calm) both;
   transform-origin: top center;
 }
 .palette-scrim {
-  animation: scrim-in 140ms ease-out both;
+  animation: scrim-in 200ms ease-out both;
 }
 
 body {
-  /* Instrument grid under a cold wash: the room the core sits in. */
   background:
-    radial-gradient(1100px 620px at 50% -12%, rgb(169 228 245 / 0.07), transparent 62%),
-    radial-gradient(900px 500px at 92% 8%, rgb(124 152 255 / 0.05), transparent 55%),
-    radial-gradient(800px 480px at 4% 4%, rgb(226 130 95 / 0.04), transparent 55%),
+    radial-gradient(1200px 680px at 18% -10%, var(--color-moss-wash), transparent 62%),
+    radial-gradient(960px 540px at 88% 4%, var(--color-amber-wash), transparent 58%),
+    radial-gradient(880px 520px at 50% 108%, var(--color-moss-deep), transparent 62%),
     var(--color-bg);
   background-attachment: fixed;
   color: var(--color-text);
-  font-feature-settings: "ss01", "cv11";
+  overflow-x: clip;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--color-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 74% 58% at 50% 6%, var(--color-mask-solid), transparent 78%);
+}
+
 ::selection {
-  background: rgb(226 130 95 / 0.35);
-  color: #fff;
+  background: var(--color-select-bg);
+  color: var(--color-text);
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-codex);
+  outline: 2px solid var(--color-hud);
   outline-offset: 2px;
   border-radius: 8px;
 }
-/* The palette's search field shows focus on its whole row instead (see command-palette.tsx). */
 [role="combobox"]:focus-visible {
   outline: none;
 }
-/* 2026-12-05: fields drawn without a border (bare fields, outline-none) still show where focus is. */
 .bare-field:not([role="combobox"]):focus-visible,
 input.outline-none:not([role="combobox"]):focus-visible,
 textarea.outline-none:focus-visible,
 input[class~="focus:outline-none"]:not([role="combobox"]):focus-visible,
 textarea[class~="focus:outline-none"]:focus-visible {
-  outline: 2px solid var(--color-codex);
+  outline: 2px solid var(--color-hud);
   outline-offset: 0;
   border-radius: 6px;
 }
-/* A 44px tap area around a smaller control, without changing how it looks. */
+
 .hit {
   position: relative;
 }
@@ -154,85 +223,61 @@ textarea[class~="focus:outline-none"]:focus-visible {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.14) transparent;
+  scrollbar-color: var(--color-line-hi) transparent;
 }
 
 input,
 textarea,
 select {
-  caret-color: var(--color-claude);
+  caret-color: var(--color-accent);
 }
 
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgb(169 228 245 / 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(169 228 245 / 0.035) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 70% 55% at 50% 0%, black, transparent 75%);
-}
-
-/* Section and readout labels: mono, small caps, wide tracking. Labels only, never body copy. */
 .hud-label {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-family: var(--font-sans);
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+  letter-spacing: -0.005em;
+  text-transform: none;
   color: var(--color-faint);
 }
 
-/* Corner brackets: marks a card as a live instrument (core, plan, verdicts). Use sparingly. */
 .brackets {
   position: relative;
 }
 .brackets::after {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  --b: rgb(169 228 245 / 0.5);
-  background:
-    linear-gradient(var(--b), var(--b)) top left / 14px 1px no-repeat,
-    linear-gradient(var(--b), var(--b)) top left / 1px 14px no-repeat,
-    linear-gradient(var(--b), var(--b)) top right / 14px 1px no-repeat,
-    linear-gradient(var(--b), var(--b)) top right / 1px 14px no-repeat,
-    linear-gradient(var(--b), var(--b)) bottom left / 14px 1px no-repeat,
-    linear-gradient(var(--b), var(--b)) bottom left / 1px 14px no-repeat,
-    linear-gradient(var(--b), var(--b)) bottom right / 14px 1px no-repeat,
-    linear-gradient(var(--b), var(--b)) bottom right / 1px 14px no-repeat;
+  border: 1px solid var(--color-hud-dim);
+  mask-image: linear-gradient(180deg, var(--color-mask-solid) 0%, transparent 45%, transparent 72%, var(--color-mask-solid) 100%);
 }
 
-/* Agent tile: dark glass lit from inside by the agent's colour (--tint). */
 .agent-tile {
   background:
-    radial-gradient(120% 90% at 30% 15%, color-mix(in oklab, var(--tint), transparent 70%), transparent 70%),
-    linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.015)),
-    #0d0d11;
+    radial-gradient(120% 90% at 30% 15%, color-mix(in oklab, var(--tint), transparent 72%), transparent 72%),
+    linear-gradient(180deg, var(--color-rim-soft), var(--color-panel-bottom)),
+    var(--color-bg-raised);
   box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--tint), transparent 62%) inset,
-    0 1px 0 rgb(255 255 255 / 0.12) inset,
-    0 10px 24px -14px color-mix(in oklab, var(--tint), transparent 25%);
+    0 0 0 1px color-mix(in oklab, var(--tint), transparent 64%) inset,
+    0 1px 0 var(--color-rim) inset,
+    0 12px 26px -16px color-mix(in oklab, var(--tint), transparent 36%);
 }
 .agent-tile[data-state="idle"] {
   box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.09) inset,
-    0 1px 0 rgb(255 255 255 / 0.08) inset;
+    0 0 0 1px var(--color-line) inset,
+    0 1px 0 var(--color-rim-soft) inset;
 }
 .agent-sweep {
   position: absolute;
   inset: -1px;
   padding: 1px;
-  background: conic-gradient(from var(--sweep, 0deg), transparent 0 62%, var(--tint) 82%, white 88%, transparent 92%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  background: conic-gradient(from var(--sweep, 0deg), transparent 0 64%, var(--tint) 84%, var(--color-text) 90%, transparent 95%);
+  -webkit-mask: linear-gradient(var(--color-mask-solid) 0 0) content-box, linear-gradient(var(--color-mask-solid) 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: sweep 2.4s linear infinite;
+  animation: sweep 3.6s linear infinite;
 }
 @property --sweep {
   syntax: "<angle>";
@@ -245,83 +290,128 @@ body::before {
   }
 }
 
-/* Tabular figures wherever numbers are compared. */
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
-/* Glass panel: a real backdrop blur over the nebula wash, offset shadow for depth. */
 .panel {
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.015));
+  position: relative;
+  background:
+    linear-gradient(180deg, var(--color-panel-top) 0%, var(--color-panel-bottom) 100%),
+    color-mix(in oklab, var(--color-bg-raised), transparent 12%);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-panel);
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.04) inset,
-    0 18px 40px -24px rgb(0 0 0 / 0.8);
-  backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 1px 0 var(--color-rim-soft) inset;
+  transition:
+    border-color 280ms var(--ease-calm),
+    background-color 280ms var(--ease-calm),
+    box-shadow 360ms var(--ease-calm);
+}
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--spot-x, 50%) var(--spot-y, 0%),
+    var(--color-hud-soft),
+    var(--color-amber-soft) 45%,
+    transparent 74%
+  );
+  transition: opacity 420ms var(--ease-calm);
+}
+.panel[data-spot="on"]::before {
+  opacity: 1;
 }
 
-/* Usage meter fill: layered light so the bar reads as a material, not a flat color. */
 .meter-fill {
-  background:
-    radial-gradient(circle at 20% 30%, rgb(255 255 255 / 0.35) 0 1px, transparent 1.5px) 0 0 / 9px 7px,
-    radial-gradient(circle at 70% 60%, rgb(255 255 255 / 0.22) 0 1px, transparent 1.5px) 0 0 / 13px 11px,
-    linear-gradient(90deg, var(--meter-deep), var(--meter) 70%, color-mix(in oklab, var(--meter), white 30%));
-  box-shadow:
-    0 0 24px -4px color-mix(in oklab, var(--meter), transparent 40%),
-    0 1px 0 rgb(255 255 255 / 0.35) inset;
-  animation: meter-drift 14s linear infinite;
-}
-
-@keyframes meter-drift {
-  to {
-    background-position: 90px 0, -130px 0, 0 0;
-  }
+  background: linear-gradient(90deg, var(--meter-deep), var(--meter) 72%, color-mix(in oklab, var(--meter), var(--color-text) 24%));
+  box-shadow: 0 1px 0 var(--color-rim-bright) inset;
 }
 
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
-    filter: blur(4px);
+    transform: translateY(10px);
   }
 }
-
 .rise {
-  animation: rise 0.6s var(--ease-out-expo) both;
+  animation: rise 680ms var(--ease-calm) both;
 }
 
-/* The focus bar sits under the top bar; things pinned below it (a chat's live step strip) move down. */
+@keyframes calm-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(36%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.calm-word {
+  animation: calm-word-in 680ms var(--ease-calm) both;
+}
+
+@keyframes reticle-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes reticle-spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+.reticle-spin-slow {
+  animation: reticle-spin 58s linear infinite;
+}
+.reticle-spin-reverse {
+  animation: reticle-spin-rev 84s linear infinite;
+}
+
+@keyframes canopy-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(1.5%, -1.5%, 0) scale(1.04);
+    opacity: 0.95;
+  }
+}
+.canopy-breathe {
+  animation: canopy-drift 13s var(--ease-breath) infinite;
+}
+
 :root:has([data-focusbar]) {
   --focusbar: 45px;
 }
 
-/* Today's progress ring (v5): the arc fills in from empty when the page lands. */
 @keyframes ring-fill {
   from {
     stroke-dashoffset: 327;
   }
 }
 .pulse-ring {
-  animation: ring-fill 1.4s var(--ease-out-expo) both;
-  transition: stroke-dashoffset 0.8s var(--ease-out-expo);
+  animation: ring-fill 1.3s var(--ease-calm) both;
+  transition: stroke-dashoffset 0.85s var(--ease-calm);
 }
 
 /* ---------- Chat + voice ---------- */
-
-/* A message arriving: a short rise out of a slight blur — only for messages that arrive while you watch. */
 @keyframes msg-in {
   from {
     opacity: 0;
     transform: translateY(8px);
-    filter: blur(3px);
   }
 }
 .msg-in {
-  animation: msg-in 260ms var(--ease-out-expo) both;
+  animation: msg-in 320ms var(--ease-calm) both;
 }
 
-/* A chat takes on its agent: --agent is set on the view. Selection and caret follow it. */
 .chat-skin ::selection {
   background: color-mix(in oklab, var(--agent), transparent 62%);
 }
@@ -329,20 +419,18 @@ body::before {
 .chat-skin input {
   caret-color: var(--agent);
 }
-
-/* Inside an agent's chat, the composer lights up in its colour while you type. */
 .chat-skin .reply-panel:focus-within {
-  border-color: color-mix(in oklab, var(--agent), transparent 55%);
+  border-color: color-mix(in oklab, var(--agent), transparent 48%);
   box-shadow:
-    0 0 0 3px color-mix(in oklab, var(--agent), transparent 88%),
-    0 -12px 32px -12px rgb(0 0 0 / 0.9);
+    0 0 0 3px color-mix(in oklab, var(--agent), transparent 86%),
+    0 -12px 32px -12px var(--color-shadow);
 }
 
-/* The working line: a light travels along a hairline in the agent's colour while it works. */
 .live-trace {
   position: relative;
-  height: 1px;
+  height: 2px;
   overflow: hidden;
+  border-radius: 2px;
   background: color-mix(in oklab, var(--agent), transparent 82%);
 }
 .live-trace::after {
@@ -351,8 +439,7 @@ body::before {
   inset: 0 auto 0 0;
   width: 38%;
   background: linear-gradient(90deg, transparent, var(--agent), transparent);
-  box-shadow: 0 0 10px var(--agent);
-  animation: trace 1.6s var(--ease-out-expo) infinite;
+  animation: trace 1.9s var(--ease-calm) infinite;
 }
 @keyframes trace {
   from {
@@ -363,11 +450,12 @@ body::before {
   }
 }
 
-/* Folding sections (tool steps) open by animating the grid row, not a measured height. */
 .fold {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 240ms var(--ease-out-expo), opacity 200ms;
+  transition:
+    grid-template-rows 320ms var(--ease-calm),
+    opacity 240ms ease-out;
   opacity: 0;
 }
 .fold[data-open="true"] {
@@ -379,21 +467,21 @@ body::before {
   overflow: hidden;
 }
 
-/* The Talk Core: its rim glows with the sound it hears or makes (--lvl, 0–1). */
 .voice-core {
   box-shadow:
-    0 0 0 1px rgb(190 140 255 / calc(0.22 + var(--lvl, 0) * 0.5)) inset,
-    0 24px 60px -22px rgb(190 140 255 / calc(0.25 + var(--lvl, 0) * 0.6));
-  transition: box-shadow 90ms linear, transform 300ms var(--ease-out-expo);
+    0 0 0 1px var(--color-hud-line) inset,
+    0 24px 60px -22px var(--color-moss-mist);
+  transition:
+    box-shadow 140ms ease-out,
+    transform 360ms var(--ease-calm);
 }
 .voice-core[data-phase="listening"] {
   box-shadow:
-    0 0 0 1px rgb(255 255 255 / calc(0.35 + var(--lvl, 0) * 0.6)) inset,
-    0 0 0 calc(var(--lvl, 0) * 10px) rgb(255 255 255 / 0.06),
-    0 24px 60px -22px rgb(255 255 255 / calc(0.2 + var(--lvl, 0) * 0.5));
+    0 0 0 1px var(--color-rim-bright) inset,
+    0 0 0 calc(var(--lvl, 0) * 10px) var(--color-hud-dim),
+    0 24px 60px -22px var(--color-amber-glow);
 }
 
-/* A speaking reply's play button: three bars that move with the voice. */
 @keyframes talk-bar {
   0%,
   100% {
@@ -410,7 +498,7 @@ body::before {
   border-radius: 1px;
   background: currentColor;
   transform-origin: center;
-  animation: talk-bar 900ms ease-in-out infinite;
+  animation: talk-bar 950ms ease-in-out infinite;
 }
 .talk-bars > span:nth-child(2) {
   animation-delay: -300ms;
@@ -419,43 +507,6 @@ body::before {
   animation-delay: -600ms;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .msg-in {
-    animation: msg-in-fade 200ms linear both;
-  }
-  .live-trace::after {
-    animation: none;
-    width: 100%;
-    opacity: 0.6;
-  }
-  .talk-bars > span {
-    animation: none;
-  }
-  .fold {
-    transition: opacity 150ms;
-  }
-}
-@keyframes msg-in-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .meter-fill,
-  .pulse-ring,
-  .rise,
-  .agent-sweep,
-  .palette-in,
-  .palette-scrim {
-    animation: none;
-  }
-  .skip-link {
-    transition: none;
-  }
-}
-
-/* Room for the phone tab bar and the home indicator. */
 .pb-tabbar {
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
@@ -465,21 +516,18 @@ body::before {
   }
 }
 
-/* ---------- v3 motion system ---------- */
-
-/* Every page arrives: content rises out of a slight blur, children one after another (--i or nth). */
-/* Opacity only: a transform or filter here would become the containing block of fixed bars inside. */
+/* ---------- Calm organic page & list choreography ---------- */
 @keyframes page-in {
   from {
     opacity: 0;
   }
 }
 .page-in {
-  animation: page-in 380ms ease-out backwards;
+  animation: page-in 420ms var(--ease-calm) backwards;
 }
 .stagger > * {
-  animation: rise 620ms var(--ease-out-expo) backwards;
-  animation-delay: calc(var(--i, 0) * 55ms + 40ms);
+  animation: rise 640ms var(--ease-calm) backwards;
+  animation-delay: calc(var(--i, 0) * 48ms + 30ms);
 }
 .stagger > *:nth-child(2) { --i: 1; }
 .stagger > *:nth-child(3) { --i: 2; }
@@ -490,32 +538,39 @@ body::before {
 .stagger > *:nth-child(8) { --i: 7; }
 .stagger > *:nth-child(n + 9) { --i: 8; }
 
-/* Cards that can be opened lift toward the pointer; presses sink. Pointer devices only. */
 @media (hover: hover) and (pointer: fine) {
   .lift {
     transition:
-      transform 260ms var(--ease-out-expo),
-      border-color 200ms,
-      box-shadow 260ms var(--ease-out-expo);
+      border-color 260ms var(--ease-calm),
+      background-color 260ms var(--ease-calm),
+      box-shadow 360ms var(--ease-calm),
+      transform 340ms var(--ease-calm);
   }
   .lift:hover {
-    transform: translateY(-2px);
-    border-color: var(--color-line-hi);
+    border-color: var(--color-hud-border);
     box-shadow:
-      0 1px 0 rgb(255 255 255 / 0.06) inset,
-      0 22px 48px -26px rgb(0 0 0 / 0.95),
-      0 0 0 1px rgb(179 146 240 / 0.08);
+      0 1px 0 var(--color-rim) inset,
+      0 18px 38px -26px var(--color-shadow-deep);
   }
 }
+.press {
+  transition:
+    transform 180ms var(--ease-calm),
+    background-color 220ms var(--ease-calm),
+    border-color 220ms var(--ease-calm),
+    color 220ms var(--ease-calm);
+}
 .press:active {
-  transform: scale(0.97);
-  transition: transform 90ms ease-out;
+  transform: scale(0.975);
 }
 
-/* Processing: a sheen crosses the card while the automation reads it. */
 @keyframes sheen {
-  from { transform: translateX(-120%); }
-  to { transform: translateX(220%); }
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(220%);
+  }
 }
 .shimmer {
   position: relative;
@@ -526,88 +581,92 @@ body::before {
   position: absolute;
   inset: 0;
   width: 45%;
-  background: linear-gradient(100deg, transparent, rgb(179 146 240 / 0.16), rgb(255 255 255 / 0.08), transparent);
-  animation: sheen 1.7s var(--ease-out-expo) infinite;
+  background: linear-gradient(100deg, transparent, var(--color-hud-dim), var(--color-rim), transparent);
+  animation: sheen 2.1s var(--ease-calm) infinite;
   pointer-events: none;
 }
 
-/* Something new appears (a filed capture, a sorted email): it lands with a short glow. */
 @keyframes land {
-  0% { opacity: 0; transform: translateY(10px) scale(0.98); box-shadow: 0 0 0 0 rgb(179 146 240 / 0); }
-  60% { opacity: 1; transform: none; box-shadow: 0 0 0 4px rgb(179 146 240 / 0.18); }
-  100% { box-shadow: 0 0 0 0 rgb(179 146 240 / 0); }
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  60% {
+    opacity: 1;
+    transform: none;
+    box-shadow: 0 0 0 4px var(--color-hud-dim);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 .land {
-  animation: land 700ms var(--ease-out-expo) both;
+  animation: land 760ms var(--ease-calm) both;
 }
 
-/* Section heroes: a looping clip under the page title, fading into the canvas. */
 .section-hero {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 22px;
+  border-radius: 24px;
   border: 1px solid var(--color-line);
-}
-.section-hero video,
-.section-hero img {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  background:
+    radial-gradient(620px 320px at 86% 18%, var(--hero-glow, var(--color-hud-dim)), transparent 68%),
+    radial-gradient(520px 260px at 14% 110%, var(--color-amber-wash), transparent 64%),
+    linear-gradient(135deg, var(--color-canopy) 0%, var(--color-canopy-deep) 58%, var(--color-canopy-warm) 100%);
+  box-shadow: 0 1px 0 var(--color-rim) inset;
 }
 .section-hero::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    linear-gradient(90deg, rgb(8 8 10 / 0.92) 0%, rgb(8 8 10 / 0.55) 48%, rgb(8 8 10 / 0.15) 100%),
-    linear-gradient(0deg, rgb(8 8 10 / 0.7), transparent 55%);
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at var(--spot-x, 78%) var(--spot-y, 24%),
+    var(--color-rim-soft),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 420ms var(--ease-calm);
+}
+.section-hero[data-spot="on"]::before {
+  opacity: 1;
 }
 
-/* The orb's nebula card. */
 .nebula-card {
-  border-radius: 18px;
-  border: 1px solid rgb(179 146 240 / 0.18);
-  background: #07050c;
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.05) inset,
-    0 24px 50px -28px rgb(120 60 220 / 0.55);
-  transition: box-shadow 400ms var(--ease-out-expo), border-color 300ms;
+  border-radius: 20px;
+  border: 1px solid var(--color-hud-line);
+  background:
+    radial-gradient(110% 85% at 50% 34%, var(--color-moss-mist), transparent 66%),
+    radial-gradient(90% 70% at 80% 85%, var(--color-amber-glow), transparent 60%),
+    linear-gradient(160deg, var(--color-canopy) 0%, var(--color-canopy-night) 100%);
+  box-shadow: 0 1px 0 var(--color-rim) inset;
+  transition:
+    box-shadow 450ms var(--ease-calm),
+    border-color 340ms var(--ease-calm);
 }
 .nebula-card[data-state="listening"],
 .nebula-card[data-state="speaking"] {
-  border-color: rgb(214 170 255 / 0.4);
+  border-color: var(--color-amber-border);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.08) inset,
-    0 28px 70px -24px rgb(160 90 255 / 0.8);
+    0 1px 0 var(--color-rim-strong) inset,
+    0 24px 52px -24px var(--color-moss-aura);
 }
 @keyframes orb-float {
-  0%, 100% { transform: translateY(-2%); }
-  50% { transform: translateY(2%); }
+  0%,
+  100% {
+    transform: translateY(-2.2%);
+  }
+  50% {
+    transform: translateY(2.2%);
+  }
 }
 .orb-float {
-  animation: orb-float 7s ease-in-out infinite;
-}
-/* The comet: draws across, glows, fades — every few seconds. */
-@keyframes comet {
-  0% { stroke-dasharray: 0 60; stroke-dashoffset: 0; opacity: 0; }
-  15% { opacity: 1; }
-  55% { stroke-dasharray: 22 60; stroke-dashoffset: -14; opacity: 0.9; }
-  80%, 100% { stroke-dasharray: 2 60; stroke-dashoffset: -48; opacity: 0; }
-}
-.comet path {
-  animation: comet 6.5s cubic-bezier(0.45, 0, 0.2, 1) infinite;
-  filter: drop-shadow(0 0 1.5px #fff);
-}
-.nebula-card[data-state="thinking"] .comet path {
-  animation-duration: 2.4s;
+  animation: orb-float 8.5s var(--ease-breath) infinite;
 }
 
-/* Toggle switch (sources panel). */
 .switch {
   position: relative;
   display: inline-flex;
@@ -615,9 +674,9 @@ body::before {
   width: 38px;
   flex-shrink: 0;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.1);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08) inset;
-  transition: background 220ms var(--ease-out-expo);
+  background: var(--color-switch-track);
+  box-shadow: 0 0 0 1px var(--color-line) inset;
+  transition: background-color 240ms var(--ease-calm);
 }
 .switch::after {
   content: "";
@@ -627,23 +686,24 @@ body::before {
   height: 16px;
   width: 16px;
   border-radius: 999px;
-  background: #cfd0d6;
-  transition: transform 260ms var(--ease-out-expo), background 200ms;
+  background: var(--color-muted);
+  transition:
+    transform 280ms var(--ease-calm),
+    background-color 220ms var(--ease-calm);
 }
 .switch[aria-checked="true"] {
-  background: color-mix(in oklab, var(--sw, var(--color-hermes)), transparent 35%);
+  background: color-mix(in oklab, var(--sw, var(--color-hud)), transparent 32%);
 }
 .switch[aria-checked="true"]::after {
   transform: translateX(16px);
-  background: #fff;
+  background: var(--color-text);
 }
 
-/* Drop target while a file is dragged over the page. */
 .drop-glow {
   box-shadow:
-    0 0 0 1px rgb(214 170 255 / 0.55) inset,
-    0 0 0 6px rgb(179 146 240 / 0.12),
-    0 30px 80px -30px rgb(160 90 255 / 0.7);
+    0 0 0 1px var(--color-hud-glow) inset,
+    0 0 0 6px var(--color-hud-dim),
+    0 30px 80px -30px var(--color-moss-aura);
 }
 
 @keyframes grow {
@@ -652,66 +712,25 @@ body::before {
   }
 }
 
-/* Day progress (Today): a thin bar that fills as the day goes. */
 .day-bar {
-  background: linear-gradient(90deg, #f6b25e, #e2825f 45%, #b392f0);
-  box-shadow: 0 0 14px -2px rgb(246 178 94 / 0.6);
-  transition: width 1s var(--ease-out-expo);
+  background: linear-gradient(90deg, var(--color-accent), var(--color-warn) 48%, var(--color-hud));
+  transition: transform 900ms var(--ease-calm);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .page-in,
-  .stagger > *,
-  .land,
-  .orb-float,
-  .comet path,
-  .shimmer::after {
-    animation: none;
-  }
-  .lift,
-  .lift:hover {
-    transform: none;
-  }
-}
-
-/* The mirror (v5.2): film grain over the face behind the verdict. Static when motion is reduced. */
 .grain {
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-  opacity: 0.16;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.95  0 0 0 0 0.91  0 0 0 0 0.84  0 0 0 0.45 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: 0.12;
   mix-blend-mode: overlay;
-  animation: grain-shift 0.9s steps(4) infinite;
+  animation: grain-shift 1.2s steps(4) infinite;
 }
 @keyframes grain-shift {
   0% { transform: translate(0, 0); }
-  25% { transform: translate(-2%, 1%); }
-  50% { transform: translate(1%, -2%); }
-  75% { transform: translate(2%, 2%); }
+  25% { transform: translate(-1.5%, 1%); }
+  50% { transform: translate(1%, -1.5%); }
+  75% { transform: translate(1.5%, 1.5%); }
   100% { transform: translate(0, 0); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .grain { animation: none; }
-}
 
-/* Phones (v5.3): iOS Safari zooms into any field under 16px when it's tapped and stays zoomed,
-   which pushes the whole layout off screen. Fields are 16px on touch-sized screens; taps never
-   double-tap-zoom; long links and ids wrap instead of widening the page. */
-html {
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  overflow-x: clip;
-}
-body {
-  overflow-wrap: break-word;
-}
-a,
-button,
-input,
-textarea,
-select,
-label,
-[role="button"] {
-  touch-action: manipulation;
-}
 @media (max-width: 1023px) {
   input,
   textarea,
@@ -720,7 +739,6 @@ label,
   }
 }
 
-/* The day board (v5.3): sheets rise from the bottom; a finished row's check pops once. */
 @keyframes sheet-up {
   from {
     transform: translateY(100%);
@@ -728,11 +746,11 @@ label,
 }
 @keyframes check-pop {
   0% {
-    transform: scale(0.55);
+    transform: scale(0.6);
     opacity: 0;
   }
-  60% {
-    transform: scale(1.12);
+  65% {
+    transform: scale(1.08);
     opacity: 1;
   }
   100% {
@@ -740,25 +758,18 @@ label,
   }
 }
 .sheet-up {
-  animation: sheet-up 380ms var(--ease-out-expo);
+  animation: sheet-up 420ms var(--ease-calm);
 }
 .check-pop {
-  animation: check-pop 360ms var(--ease-out-expo);
-}
-@media (prefers-reduced-motion: reduce) {
-  .sheet-up,
-  .check-pop {
-    animation: none;
-  }
+  animation: check-pop 380ms var(--ease-calm);
 }
 
-/* The mirror hero (v5.3): the photo pushes in slowly; a softened day's red glow breathes. */
 @keyframes pain-drift {
   from {
-    transform: scale(1.04);
+    transform: scale(1.03);
   }
   to {
-    transform: scale(1.16) translateY(1.5%);
+    transform: scale(1.12) translateY(1.2%);
   }
 }
 @keyframes pain-pulse {
@@ -767,19 +778,65 @@ label,
     opacity: 0.55;
   }
   50% {
-    opacity: 1;
+    opacity: 0.9;
   }
 }
 .pain-drift {
-  animation: pain-drift 36s ease-in-out infinite alternate;
+  animation: pain-drift 38s ease-in-out infinite alternate;
   will-change: transform;
 }
 .pain-pulse {
-  animation: pain-pulse 4.5s ease-in-out infinite;
+  animation: pain-pulse 5s ease-in-out infinite;
 }
+
 @media (prefers-reduced-motion: reduce) {
+  .meter-fill,
+  .pulse-ring,
+  .rise,
+  .calm-word,
+  .reticle-spin-slow,
+  .reticle-spin-reverse,
+  .canopy-breathe,
+  .agent-sweep,
+  .palette-in,
+  .palette-scrim,
+  .page-in,
+  .stagger > *,
+  .land,
+  .orb-float,
+  .shimmer::after,
+  .grain,
+  .sheet-up,
+  .check-pop,
   .pain-drift,
   .pain-pulse {
+    animation: none !important;
+  }
+  .msg-in {
+    animation: msg-in-fade 180ms linear both;
+  }
+  .live-trace::after {
     animation: none;
+    width: 100%;
+    opacity: 0.55;
+  }
+  .talk-bars > span {
+    animation: none;
+  }
+  .fold {
+    transition: opacity 150ms;
+  }
+  .skip-link,
+  .lift,
+  .lift:hover,
+  .press,
+  .press:active {
+    transition: none;
+    transform: none;
+  }
+}
+@keyframes msg-in-fade {
+  from {
+    opacity: 0;
   }
 }

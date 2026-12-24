@@ -81,9 +81,9 @@ export function FocusView() {
           <circle cx="50" cy="50" r={R} fill="none" stroke="url(#focus-ring)" strokeWidth="1.8" strokeLinecap="round" strokeDasharray={`${C * frac} ${C}`} className="transition-[stroke-dasharray] duration-1000 ease-linear" />
           <defs>
             <linearGradient id="focus-ring" x1="0" x2="1">
-              <stop offset="0" stopColor="#f6b25e" />
-              <stop offset="0.5" stopColor="#e879c9" />
-              <stop offset="1" stopColor="#b392f0" />
+              <stop offset="0" stopColor="#df925c" />
+              <stop offset="0.5" stopColor="#e4b861" />
+              <stop offset="1" stopColor="#96b885" />
             </linearGradient>
           </defs>
         </svg>

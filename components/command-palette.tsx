@@ -167,10 +167,10 @@ export function CommandPalette({ nav, onTalk }: { nav: Nav[]; onTalk: () => void
   let lastGroup = "";
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center px-3 pt-[max(12px,env(safe-area-inset-top))] sm:pt-[12vh]" role="dialog" aria-modal="true" aria-label="Command palette">
-      <button aria-label="Close" tabIndex={-1} onClick={close} className="palette-scrim absolute inset-0 bg-black/60 backdrop-blur-[3px]" />
-      <div className="palette-in panel brackets relative flex max-h-[min(70dvh,560px)] w-full max-w-xl flex-col overflow-hidden bg-bg-raised/95 [overscroll-behavior:contain]" onKeyDown={onKeyDown}>
+      <button aria-label="Close" tabIndex={-1} onClick={close} className="palette-scrim absolute inset-0 bg-[#0b0d09]/70 backdrop-blur-[4px]" />
+      <div className="palette-in panel brackets relative flex max-h-[min(70dvh,560px)] w-full max-w-xl flex-col overflow-hidden bg-bg-raised/96 [overscroll-behavior:contain]" onKeyDown={onKeyDown}>
         {/* The whole search row shows focus (the field itself has no ring inside the panel). */}
-        <div className="flex items-center gap-3 border-b border-line px-4 transition-colors focus-within:border-hud/40 focus-within:bg-white/[0.02]">
+        <div className="flex items-center gap-3 border-b border-line px-4 transition-colors focus-within:border-hud/40 focus-within:bg-panel-hi">
           <Search className="h-[18px] w-[18px] shrink-0 text-hud" aria-hidden />
           <input
             ref={input}
@@ -204,7 +204,7 @@ export function CommandPalette({ nav, onTalk }: { nav: Nav[]; onTalk: () => void
                   data-index={i}
                   onMouseMove={() => setActive(i)}
                   onClick={() => it.run()}
-                  className={cn("flex min-h-12 cursor-pointer items-center gap-3 rounded-[11px] px-3 py-2", i === active ? "bg-white/[0.07]" : "")}
+                  className={cn("flex min-h-12 cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2 transition-colors duration-150", i === active ? "bg-hud/14" : "")}
                 >
                   {it.agent ? (
                     <AgentLogo agent={it.agent} size="sm" />

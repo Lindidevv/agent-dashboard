@@ -25,7 +25,7 @@ const isAgent = (a: string): a is AgentKey => a in AGENT_META && a !== "codex-cl
 type Roster = Record<string, Seat>;
 const everyone = (r: Room) => [...r.agents, ...(r.seats ?? []).map((k) => `seat:${k}`)];
 const nameOf = (d: string, roster: Roster) => (isSeatKey(d) ? (roster[d.slice(5)]?.name ?? d.slice(5)) : (AGENT_LABELS[d as AgentKey] ?? d));
-const colorOf = (d: string, roster: Roster) => (isSeatKey(d) ? (roster[d.slice(5)]?.color ?? "#b392f0") : (AGENT_META[d as AgentKey]?.color ?? "#b392f0"));
+const colorOf = (d: string, roster: Roster) => (isSeatKey(d) ? (roster[d.slice(5)]?.color ?? "#c9a574") : (AGENT_META[d as AgentKey]?.color ?? "#c9a574"));
 
 function Mark({ d, roster, size = "md", state }: { d: string; roster: Roster; size?: "xs" | "sm" | "md" | "lg"; state?: "working" | "off" | "ready" | "idle" }) {
   if (isSeatKey(d)) {
@@ -145,10 +145,10 @@ function JudgeStrip({ judge, error, roster }: { judge?: JudgeRound | null; error
               <span className="w-24 shrink-0 truncate text-xs">{nameOf(s.agent, roster)}</span>
               <span className="flex h-2 flex-1 overflow-hidden rounded-full bg-white/[0.05]" aria-label={`evidence ${s.evidence}, reasoning ${s.reasoning}, practicality ${s.practicality}, responsiveness ${s.responsiveness}`}>
                 {([
-                  [s.evidence, "#7c98ff"],
-                  [s.reasoning, "#b392f0"],
-                  [s.practicality, "#5fd39a"],
-                  [s.responsiveness, "#f2c14e"],
+                  [s.evidence, "#7da9ba"],
+                  [s.reasoning, "#c9a574"],
+                  [s.practicality, "#7ec48c"],
+                  [s.responsiveness, "#e4b861"],
                 ] as const).map(([v, c], i) => (
                   <span key={i} className="h-full transition-[width] duration-700" style={{ width: `${(v / 40) * 100}%`, background: c }} />
                 ))}
@@ -160,10 +160,10 @@ function JudgeStrip({ judge, error, roster }: { judge?: JudgeRound | null; error
       )}
       {scores.length > 0 && (
         <p className="flex flex-wrap gap-x-3 text-[10.5px] text-faint">
-          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#7c98ff]" />evidence</span>
-          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#b392f0]" />reasoning</span>
-          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#5fd39a]" />practicality</span>
-          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#f2c14e]" />responsiveness</span>
+          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#7da9ba]" />evidence</span>
+          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#c9a574]" />reasoning</span>
+          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#7ec48c]" />practicality</span>
+          <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-[#e4b861]" />responsiveness</span>
         </p>
       )}
       {judge.open_disagreements.length > 0 && (

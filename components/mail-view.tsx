@@ -73,7 +73,7 @@ export function SortHero({ newToday, unsorted, stats, connected }: { newToday: n
             <button
               onClick={() => void go("sort")}
               disabled={!!busy}
-              className="press flex h-11 items-center gap-2 rounded-[12px] bg-[linear-gradient(90deg,#e879c9,#f0a3c8)] px-4 text-sm font-semibold text-[#1a0a16] shadow-[0_12px_30px_-12px_rgb(232_121_201/0.8)] disabled:opacity-60"
+              className="press flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-bg shadow-[0_12px_28px_-12px_rgb(223_146_92/0.65)] hover:brightness-105 disabled:opacity-60"
             >
               {busy === "sort" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} Sort all with Core
             </button>

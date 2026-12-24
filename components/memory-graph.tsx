@@ -16,22 +16,22 @@ import { ago } from "@/lib/utils";
 // and hovering no longer restarts it.
 
 export const KIND_COLOR: Record<SourceKind, string> = {
-  capture: "#b392f0",
-  chat: "#e2825f",
-  linear: "#7c98ff",
-  obsidian: "#9f7aea",
-  notes: "#5fd3a6",
-  mail: "#f472b6",
-  pcchat: "#f6b25e",
-  github: "#9ca3af",
-  calendar: "#38bdf8",
-  web: "#34d399",
-  learning: "#facc15",
+  capture: "#96b885",
+  chat: "#df865b",
+  linear: "#7da9ba",
+  obsidian: "#a4b892",
+  notes: "#7ec08a",
+  mail: "#d6947c",
+  pcchat: "#e4b861",
+  github: "#9fa397",
+  calendar: "#87b6a7",
+  web: "#8bc29a",
+  learning: "#deb96e",
 };
 
-const HUB_COLOR: Record<GraphEntity["type"], string> = { project: "#f6b25e", person: "#5fd3a6", topic: "#d6c8ff" };
+const HUB_COLOR: Record<GraphEntity["type"], string> = { project: "#e4b861", person: "#7ec08a", topic: "#b8cfa8" };
 
-export const groupColor = (g: GraphGroup | undefined, kind: SourceKind) => (g?.hue !== undefined ? `hsl(${g.hue} 78% 70%)` : KIND_COLOR[kind]);
+export const groupColor = (g: GraphGroup | undefined, kind: SourceKind) => (g?.hue !== undefined ? `hsl(${g.hue} 44% 64%)` : KIND_COLOR[kind]);
 
 type Preview = { title: string; text: string; more: boolean };
 type Placed = GraphNode & { a: number; r: number; color: string; hit: boolean; lit: boolean; k: number };
@@ -160,13 +160,13 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
       ] as const) {
         ctx.beginPath();
         ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(214,190,255,${a})`;
+        ctx.strokeStyle = `rgba(150,184,133,${a})`;
         ctx.stroke();
       }
       const grad = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
-      grad.addColorStop(0, "rgba(246,178,94,0.55)");
-      grad.addColorStop(0.5, "rgba(179,146,240,0.35)");
-      grad.addColorStop(1, "rgba(244,114,182,0.55)");
+      grad.addColorStop(0, "rgba(223,146,92,0.55)");
+      grad.addColorStop(0.5, "rgba(150,184,133,0.45)");
+      grad.addColorStop(1, "rgba(125,169,186,0.5)");
       ctx.beginPath();
       ctx.arc(cx, cy, R + 10, -Math.PI / 2 + rot, -Math.PI / 2 + rot + Math.PI * 2 * intro);
       ctx.strokeStyle = grad;
@@ -179,7 +179,7 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(a) * (R + 14), cy + Math.sin(a) * (R + 14));
         ctx.lineTo(cx + Math.cos(a) * (R + (long ? 22 : 17)), cy + Math.sin(a) * (R + (long ? 22 : 17)));
-        ctx.strokeStyle = `rgba(214,190,255,${long ? 0.3 : 0.12})`;
+        ctx.strokeStyle = `rgba(150,184,133,${long ? 0.34 : 0.14})`;
         ctx.stroke();
       }
 
@@ -237,7 +237,7 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
       const dim = layout.searching || lit.size > 0;
       if (edges.length) {
         ctx.lineWidth = 0.55;
-        ctx.strokeStyle = "rgba(179,146,240,0.5)";
+        ctx.strokeStyle = "rgba(150,184,133,0.48)";
         for (const e of edges) {
           const a = layout.byId.get(e.from);
           const z = layout.byId.get(e.to);
@@ -292,7 +292,7 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
         ctx.fill();
         if (on || (top.has(h.id) && focus === null)) {
           ctx.globalAlpha = on ? 1 : 0.7;
-          ctx.fillStyle = "#ece6ff";
+          ctx.fillStyle = "#f3ead9";
           const left = Math.cos(h.a + rot) < 0;
           ctx.textAlign = left ? "right" : "left";
           ctx.fillText(h.label.length > 22 ? `${h.label.slice(0, 21)}…` : h.label, hx + (left ? -size - 5 : size + 5), hy + 3);
@@ -301,10 +301,10 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
       ctx.globalAlpha = 1;
       ctx.textAlign = "left";
 
-      // The core: a hexagon with a soft glow.
+      // The core: a botanical hexagon with a soft sage-moss aura.
       const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r0 * 1.3);
-      glow.addColorStop(0, "rgba(179,146,240,0.35)");
-      glow.addColorStop(1, "rgba(179,146,240,0)");
+      glow.addColorStop(0, "rgba(150,184,133,0.34)");
+      glow.addColorStop(1, "rgba(150,184,133,0)");
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(cx, cy, r0 * 1.3, 0, Math.PI * 2);
@@ -318,9 +318,9 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
         else ctx.moveTo(hx, hy);
       }
       ctx.closePath();
-      ctx.fillStyle = "rgba(8,8,10,0.85)";
+      ctx.fillStyle = "rgba(23,26,20,0.88)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(230,215,255,0.75)";
+      ctx.strokeStyle = "rgba(150,184,133,0.68)";
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
@@ -457,7 +457,7 @@ export function MemoryGraph({ nodes, groups, entities = [], edges = [], query, l
           return (
             <span
               key={w.g.key}
-              className="absolute hidden -translate-y-1/2 items-center gap-1.5 rounded-md bg-black/50 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.08em] whitespace-nowrap text-text uppercase backdrop-blur-sm sm:flex"
+              className="absolute hidden -translate-y-1/2 items-center gap-1.5 rounded-full border border-line bg-bg-raised/85 px-2 py-0.5 text-[11px] whitespace-nowrap text-text backdrop-blur-sm sm:flex"
               style={{ left: x, top: y, transform: `translate(${Math.cos(mid) < -0.2 ? "-100%" : Math.cos(mid) > 0.2 ? "0" : "-50%"}, -50%)` }}
             >
               <span className="h-2 w-2 rounded-[3px]" style={{ background: color }} />

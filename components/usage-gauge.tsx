@@ -50,8 +50,8 @@ export function UsageGauge({ agent, usage }: { agent: keyof typeof META; usage: 
             className="flex-1 rounded-[2px]"
             style={
               i < lit
-                ? { background: hot ? "var(--color-warn)" : m.color, boxShadow: `0 0 8px -1px ${hot ? "var(--color-warn)" : m.color}`, opacity: 0.55 + (i / SEGMENTS) * 0.45 }
-                : { background: "rgb(255 255 255 / 0.06)" }
+                ? { background: hot ? "var(--color-warn)" : m.color, boxShadow: `0 0 8px -2px ${hot ? "var(--color-warn)" : m.color}`, opacity: 0.58 + (i / SEGMENTS) * 0.42 }
+                : { background: "rgb(243 234 217 / 0.08)" }
             }
           />
         ))}

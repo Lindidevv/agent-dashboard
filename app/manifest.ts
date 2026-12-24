@@ -6,8 +6,8 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "Agentic OS",
     start_url: "/",
     display: "standalone",
-    background_color: "#08080a",
-    theme_color: "#08080a",
+    background_color: "#11130f",
+    theme_color: "#11130f",
     // The Summit (v5.4, Lind's pick): PNGs for phones and launchers, a full-bleed maskable for Android.
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },

@@ -140,7 +140,7 @@ test("all nine view/size PNGs use the design palette, fonts, spacing and render 
       const element = widgetElement(data, view, size);
       assert.equal(element.props.style.padding, 48); // 16 pt gutter at 3x
       assert.equal(element.props.style.fontFamily, "Geist");
-      assert.equal(element.props.style.backgroundColor, "#08080a");
+      assert.equal(element.props.style.backgroundColor, "#11130f");
       const res = await renderWidget(data, view, size);
       privateResponse(res); assert.equal(res.headers.get("content-type"), "image/png");
       const png = Buffer.from(await res.arrayBuffer());

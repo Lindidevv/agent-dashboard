@@ -22,7 +22,7 @@ export function HomeDay({ day }: { day: Today }) {
     <div className="flex flex-col gap-3">
       <section aria-label="The day" className="panel overflow-hidden">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <p className="font-mono text-[10.5px] tracking-[0.16em] text-faint uppercase">Schedule</p>
+        <p className="hud-label">Schedule</p>
         <Link href="/calendar" className="flex items-center gap-1 text-[12.5px] text-muted hover:text-text">
           Today <ArrowRight className="h-3.5 w-3.5" />
         </Link>

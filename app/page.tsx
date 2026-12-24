@@ -1,5 +1,6 @@
 import { ArrowRight, ArrowUpRight, Brain, CalendarDays, Inbox, Radio, Swords } from "lucide-react";
 import Link from "next/link";
+import { SplitReveal } from "@/components/calm-motion";
 import { AgentLogo } from "@/components/agent-logo";
 import { CoreStage, type Dock } from "@/components/core-stage";
 import { MissionStrip } from "@/components/mission-strip";
@@ -103,7 +104,9 @@ async function Home() {
       <header className="dawn-cover rise px-5 py-6 lg:px-8 lg:py-9">
         <Horizon value={progress.done/Math.max(progress.total,1)} />
         <div className="min-w-0">
-          <h1 className="text-[2.1rem] leading-[1.02] font-semibold tracking-[-0.045em] text-balance sm:text-[2.6rem] lg:text-[3.2rem]">{greeting()}</h1>
+          <h1 className="font-display text-[2.2rem] leading-[1.04] font-medium tracking-[-0.03em] text-balance sm:text-[2.75rem] lg:text-[3.35rem]">
+            <SplitReveal text={greeting()} />
+          </h1>
           <p className="mt-2.5 text-[15px] text-muted">
             {inbox.length ? (
               <Link href="/inbox" className="text-text underline decoration-hud/40 underline-offset-4 hover:decoration-hud">

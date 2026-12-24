@@ -193,7 +193,7 @@ async function WebsitePage() {
                   return (
                     <span key={d.day} className="flex flex-1 flex-col items-center gap-1">
                       <span className="tnum font-mono text-[10px] text-faint">{d.users}</span>
-                      <span className="w-full origin-bottom animate-[grow_700ms_var(--ease-out-expo)_both] rounded-[5px] motion-reduce:animate-none" style={{ height: `${Math.max(4, (d.users / max) * 80)}px`, background: i === t.week.length - 1 ? "#e879c9" : "rgb(179 146 240 / 0.55)", animationDelay: `${i * 50}ms` }} />
+                      <span className="w-full origin-bottom animate-[grow_700ms_var(--ease-out-expo)_both] rounded-[5px] motion-reduce:animate-none" style={{ height: `${Math.max(4, (d.users / max) * 80)}px`, background: i === t.week.length - 1 ? "var(--color-accent)" : "rgb(150 184 133 / 0.55)", animationDelay: `${i * 50}ms` }} />
                       <span className="font-mono text-[9px] text-faint">{new Date(`${d.day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "narrow", timeZone: "UTC" })}</span>
                     </span>
                   );
@@ -394,7 +394,7 @@ function ProbeRow({ p }: { p: ProbeSummary }) {
       <span className="w-28 shrink-0 text-[13px]">{p.label}</span>
       <span className="flex h-7 min-w-[160px] flex-1 items-end gap-[2px]" aria-label={`${p.label}: 24 hours of response times`}>
         {p.spark.map((x, i) => (
-          <span key={i} className="flex-1 rounded-[2px]" style={{ height: x === null ? 2 : x < 0 ? 28 : Math.max(3, (x / max) * 26), background: x === null ? "rgb(255 255 255 / 0.05)" : x < 0 ? "var(--color-bad)" : x > 1500 ? "var(--color-warn)" : "rgb(124 152 255 / 0.65)" }} title={x === null ? "no data" : x < 0 ? "failed" : `${x} ms`} />
+          <span key={i} className="flex-1 rounded-[2px]" style={{ height: x === null ? 2 : x < 0 ? 28 : Math.max(3, (x / max) * 26), background: x === null ? "rgb(243 234 217 / 0.06)" : x < 0 ? "var(--color-bad)" : x > 1500 ? "var(--color-warn)" : "rgb(125 169 186 / 0.68)" }} title={x === null ? "no data" : x < 0 ? "failed" : `${x} ms`} />
         ))}
       </span>
       <span className="tnum w-16 shrink-0 text-right font-mono text-xs text-muted">{fmtMs(p.p50)}</span>

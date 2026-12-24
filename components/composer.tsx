@@ -183,10 +183,9 @@ export function Composer({ autoFocusText = false, onStarted }: { autoFocusText?:
           onClick={mic.toggle}
           disabled={busy || (AGENT_META[agent].repo && !selectedRepo)}
           aria-label={mic.recording ? "Stop and send" : "Tap to talk"}
-          className="group relative grid h-36 w-36 place-items-center overflow-hidden rounded-[36px] bg-black shadow-[0_0_0_1px_rgb(169_228_245/0.25)_inset] transition-transform duration-300 ease-[var(--ease-out-expo)] hover:scale-[1.03] active:scale-[0.97] disabled:opacity-40"
-          style={{ boxShadow: `0 0 0 1px rgb(169 228 245 / 0.25) inset, 0 20px 50px -18px ${AGENT_HEX[agent]}` }}
+          className="group relative grid h-36 w-36 place-items-center overflow-hidden rounded-full border border-hud/35 bg-canopy transition-transform duration-300 ease-[var(--ease-calm)] hover:scale-[1.025] active:scale-[0.975] disabled:opacity-40"
+          style={{ boxShadow: `0 0 0 1px rgb(150 184 133 / 0.25) inset, 0 20px 50px -18px ${AGENT_HEX[agent]}` }}
         >
-          <span className="absolute inset-0 bg-[url(/media/nebula-loop.webp)] bg-cover bg-center opacity-80" aria-hidden />
           <Orb state={mic.recording ? "listening" : "idle"} level={mic.recording ? 0.6 : 0} className="absolute inset-[-8px]" />
           <span className="relative grid place-items-center text-white drop-shadow-[0_0_8px_rgb(0_0_0)]">
             {busy ? <LoaderCircle className="h-8 w-8 animate-spin" /> : mic.recording ? <Square className="h-7 w-7 fill-current" /> : <Mic className="h-9 w-9" />}

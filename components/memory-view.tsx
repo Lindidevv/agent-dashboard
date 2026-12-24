@@ -253,7 +253,7 @@ export function MemoryView({ stats, items: initialItems, sections: initialSectio
               );
             })}
           </ul>
-          <button onClick={() => void refreshAll()} className="press mt-4 flex h-10 items-center justify-center gap-2 rounded-[12px] bg-[linear-gradient(90deg,#e879c9,#f0a3c8)] text-sm font-medium text-[#1a0a16] shadow-[0_10px_30px_-12px_rgb(232_121_201/0.7)]">
+          <button onClick={() => void refreshAll()} className="press mt-4 flex h-10 items-center justify-center gap-2 rounded-full bg-hud text-sm font-medium text-bg shadow-[0_10px_26px_-12px_rgb(150_184_133/0.65)] hover:brightness-105">
             <RefreshCw className={cn("h-4 w-4", refreshed === "…" && "animate-spin")} /> Refresh all
           </button>
           <p className="mt-2 text-center text-[11px] text-faint">{refreshed && refreshed !== "…" ? `Updated ${ago(refreshed)}` : !stats.vault ? "The Obsidian vault isn't readable on the VPS yet." : "Rebuilds the index from every source"}</p>

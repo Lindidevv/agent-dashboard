@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 // and each active goal's week against its target. Everything links into /focus or /goals.
 
 const fmt = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
-const TONE = ["#e879c9", "#b392f0", "#7c98ff"];
+const TONE = ["#df925c", "#96b885", "#7da9ba"];
 
 export function MissionStrip({ now, goals }: { now: CoachNow; goals: GoalProgress[] }) {
   const active = goals.filter((g) => g.goal.horizon !== "long").slice(0, 3);
@@ -19,9 +19,9 @@ export function MissionStrip({ now, goals }: { now: CoachNow; goals: GoalProgres
         href={c ? `/focus?block=${encodeURIComponent(c.id)}` : n ? `/focus?block=${encodeURIComponent(n.id)}` : "/calendar"}
         className="panel lift group relative flex min-h-[132px] flex-col justify-between overflow-hidden p-5"
       >
-        <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(380px_160px_at_0%_100%,rgb(246_178_94/0.16),transparent_70%)]" aria-hidden />
-        <p className="hud-label relative flex items-center gap-2 !text-[10px]">
-          <Crosshair className="h-3.5 w-3.5 text-[#f6b25e]" /> {c ? (c.status === "running" ? "Focus · now" : "Now · not started") : n ? `Next · ${n.start}` : now.planned ? "Day's plan is done" : "No plan yet"}
+        <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(380px_160px_at_0%_100%,rgb(223_146_92/0.14),transparent_70%)]" aria-hidden />
+        <p className="hud-label relative flex items-center gap-2">
+          <Crosshair className="h-3.5 w-3.5 text-accent" /> {c ? (c.status === "running" ? "Focus now" : "Now, not started") : n ? `Next at ${n.start}` : now.planned ? "Day's plan is done" : "No plan yet"}
         </p>
         <p className="relative mt-2 text-[1.25rem] leading-snug font-semibold tracking-[-0.02em] text-balance">{c?.title ?? n?.title ?? (now.planned ? "Pick a goal and give it a block." : "Plan the day — two minutes.")}</p>
         <p className="relative mt-2 flex items-center justify-between text-xs text-muted">

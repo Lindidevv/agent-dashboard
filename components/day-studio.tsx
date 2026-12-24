@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, Check, Pencil, Plus, ArrowUpRight } from "lucide-react";
 import type { Vision } from "@/lib/vision";
+import { SplitReveal } from "./calm-motion";
 import { Horizon } from "./horizon";
 
-const inks = { peach: "#ffac77", mint: "#92deb9", sky: "#91ceff", lilac: "#cfb5ff" };
+const inks = { peach: "#e5a373", mint: "#95c99d", sky: "#8bbad0", lilac: "#c9b3d6" };
 type Sample = { day: string; done: number; total: number };
 function date(day: string, options: Intl.DateTimeFormatOptions) {
   return new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
@@ -83,7 +84,9 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
         <Horizon value={progress} />
         <div className="dawn-copy">
           <p className="text-sm text-muted">{date(today, { weekday: "long", day: "numeric", month: "long" })}</p>
-          <h1>Today</h1>
+          <h1>
+            <SplitReveal text="Today" />
+          </h1>
           <p aria-live="polite">
             {current.total
               ? current.done + current.checks + " of " + (current.total + items.length) + " finished"
