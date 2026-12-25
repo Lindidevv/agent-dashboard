@@ -1,10 +1,12 @@
 "use client";
 
-import { CalendarPlus, Check, CircleCheck, Flag, ListTodo, LoaderCircle, Mic, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { CalendarPlus, Check, CircleCheck, Flag, ListTodo, LoaderCircle, MessageCircle, Mic, Plus, RotateCcw, Sparkles, Square, Target, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { EventDraft, PlanBlock } from "@/lib/calendar";
 import type { Capture } from "@/lib/capture";
+import type { GoalStep } from "@/lib/goal-bridge";
 import type { Task, TaskDraft } from "@/lib/ticktick";
 import { cn } from "@/lib/utils";
 import { Panel } from "./kit";
@@ -13,7 +15,7 @@ import { useDictation } from "./transcribe-audio";
 import type { DayItem, DayPlacement, DayReview } from "@/lib/day-intake";
 
 type ReviewRow = DayReview & { include: boolean };
-type TaskReviewRow = { index: number; include: boolean; title: string; priority: 1 | 2 | 3 };
+type TaskReviewRow = { index: number; include: boolean; title: string; priority: 1 | 2 | 3; goalId: string | null };
 type SyncState = "synced" | "pending" | "not-connected" | "not-needed";
 type Intake = {
   review: ReviewRow[];
@@ -26,6 +28,8 @@ type Intake = {
   calendarIssue?: string;
   left: Record<number, string>;
   related: (string | null)[];
+  goalIds?: (string | null)[];
+  goals?: { id: string; title: string }[];
   unresolved: string[];
   calendarVerified: boolean;
   calendarConnected: boolean;
@@ -35,11 +39,13 @@ type IntakeReceipt = {
   tasks: number;
   newTasks: number;
   blocks: number;
+  linkedGoals?: number;
   calendar: SyncState;
   ticktick: SyncState;
   calendarError?: string;
   ticktickError?: string;
 };
+const fmtMin = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 
 
 // Client pieces of the Today page: plan-my-day, the TickTick list, capture, and the TickTick connect form.
@@ -71,6 +77,7 @@ function initTaskReviews(next: Intake): TaskReviewRow[] {
       include: !item.uncertain || hasIncludedBlock,
       title: item.title,
       priority: item.priority ?? 2,
+      goalId: next.goalIds?.[index] ?? null,
     }];
   });
 }
@@ -97,12 +104,14 @@ export function PlanDay({
   owner = true,
   planned,
   initialNote,
+  goalSteps = [],
 }: {
   canWrite: boolean;
   ticktickConnected?: boolean;
   owner?: boolean;
   planned: number;
   initialNote?: string;
+  goalSteps?: GoalStep[];
 }) {
   const router = useRouter();
   const [note, setNote] = useState(initialNote ?? "");
@@ -126,7 +135,8 @@ export function PlanDay({
       const spoken = (e as CustomEvent<string>).detail;
       if (!spoken?.trim() || inFlight.current || voice.isBusy()) return;
       e.preventDefault();
-      setNote((prev) => [prev.trim(), spoken.trim()].filter(Boolean).join("\n"));
+      const trimmed = spoken.trim();
+      setNote((prev) => prev.toLowerCase().includes(trimmed.toLowerCase()) ? prev : [prev.trim(), trimmed].filter(Boolean).join("\n"));
       setPlan(null);
       setIntake(null);
       setReceipt(null);
@@ -200,6 +210,7 @@ export function PlanDay({
           ...fresh,
           title: editedTitleByIndex.get(fresh.index) ?? fresh.title,
           priority: prev.priority,
+          goalId: prev.goalId && next.goals?.some((g) => g.id === prev.goalId) ? prev.goalId : null,
           include: userToggledInclude ? prev.include || hasIncludedBlock : fresh.include || hasIncludedBlock,
         };
       });
@@ -253,11 +264,19 @@ export function PlanDay({
     setTaskReviews((rows) => rows.map((t) => t.index === index ? { ...t, title: nextTitle } : t));
     setReview((rows) => rows.map((r) => r.index === index ? { ...r, title: nextTitle } : r));
   };
-  const updateTaskRow = (index: number, patch: Partial<Pick<TaskReviewRow, "include" | "priority">>) => {
+  const updateTaskRow = (index: number, patch: Partial<Pick<TaskReviewRow, "include" | "priority" | "goalId">>) => {
     setTaskReviews((rows) => rows.map((t) => t.index === index ? { ...t, ...patch } : t));
     if (patch.include === false) {
       setReview((rows) => rows.map((r) => r.index === index ? { ...r, include: false } : r));
     }
+  };
+  const appendGoalStep = (line: string) => {
+    setNote((prev) => {
+      const existing = prev.toLowerCase();
+      if (existing.includes(line.toLowerCase())) return prev;
+      return [prev.trim(), line].filter(Boolean).join("\n");
+    });
+    setReceived(true);
   };
 
   const selectedBlocks = review.filter((r) => r.include);
@@ -419,12 +438,31 @@ export function PlanDay({
                       )}
                     </div>
 
-                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                      <span>{item.kind === "task" ? (intake.related[i] ? "Existing TickTick task" : "TickTick task") : "Calendar block"}</span>
-                      <span>·</span>
-                      <span className="tnum">{item.minutes} min{item.guessed ? " est." : ""}</span>
-                      {item.deadline && <><span>·</span><span className="tnum text-warn">due {item.deadline}</span></>}
-                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{item.kind === "task" ? (intake.related[i] ? "Existing TickTick task" : "TickTick task") : "Calendar block"}</span>
+                        <span>·</span>
+                        <span className="tnum">{item.minutes} min{item.guessed ? " est." : ""}</span>
+                        {item.deadline && <><span>·</span><span className="tnum text-warn">due {item.deadline}</span></>}
+                      </p>
+                      {item.kind === "task" && taskRow && (intake.goals?.length ?? 0) > 0 && (
+                        <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+                          <Target className={cn("h-3 w-3 shrink-0", taskRow.goalId ? "text-ok" : "text-faint")} aria-hidden />
+                          <select
+                            disabled={!!busy || !!receipt || !taskRow.include}
+                            value={taskRow.goalId ?? ""}
+                            onChange={(e) => updateTaskRow(i, { goalId: e.target.value || null })}
+                            aria-label={`Goal for ${sharedTitle}`}
+                            className="max-w-[180px] truncate rounded-[9px] border border-line bg-black/30 px-2 py-1 text-xs text-text disabled:opacity-50"
+                          >
+                            <option value="">No goal linked</option>
+                            {intake.goals!.map((g) => (
+                              <option key={g.id} value={g.id}>{g.title}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
                     {item.notes && <p className="mt-1 text-xs text-muted">{item.notes}</p>}
 
                     {itemBlocks.map((r, n) => (
@@ -471,6 +509,15 @@ export function PlanDay({
                 <div className="flex flex-wrap items-center gap-2">
                   <SyncBadge label="Google Calendar" state={receipt.calendar} />
                   <SyncBadge label="TickTick" state={receipt.ticktick} />
+                  {!!receipt.linkedGoals && (
+                    <Link href="/goals" className="inline-flex items-center gap-1.5 rounded-full border border-ok/35 bg-ok/10 px-2.5 py-1 text-xs text-ok hover:bg-ok/15">
+                      <Target className="h-3 w-3" aria-hidden />
+                      {receipt.linkedGoals} linked to goal{receipt.linkedGoals === 1 ? "" : "s"}
+                    </Link>
+                  )}
+                  <Link href="/buddy?ask=Review+today%27s+plan+against+my+goals+and+tell+me+what+matters+most." className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-text">
+                    <MessageCircle className="h-3.5 w-3.5 text-hud" aria-hidden /> Check in with Buddy
+                  </Link>
                 </div>
                 {receipt.calendarError && <p className="text-xs text-warn">Calendar: {receipt.calendarError}</p>}
                 {receipt.ticktickError && <p className="text-xs text-warn">TickTick: {receipt.ticktickError}</p>}
@@ -517,6 +564,79 @@ export function PlanDay({
           </div>
         ) : !plan ? (
           <div className="mt-4 space-y-3">
+            {goalSteps.length > 0 && (
+              <div className="rounded-[14px] border border-line bg-white/[0.025] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-text">
+                    <Target className="h-3.5 w-3.5 text-hud" aria-hidden />
+                    What moves your goals today
+                  </p>
+                  <div className="flex items-center gap-3 text-xs">
+                    <Link href="/buddy?ask=Looking+at+my+goals+and+vision+board%2C+what+are+the+exact+1-2+moves+I+should+put+on+today%27s+plan%3F" className="inline-flex items-center gap-1 text-muted hover:text-text">
+                      <MessageCircle className="h-3 w-3 text-hud" aria-hidden /> Ask Buddy
+                    </Link>
+                    <Link href="/goals" className="text-muted hover:text-text">
+                      All goals
+                    </Link>
+                  </div>
+                </div>
+                <ul className="mt-2.5 space-y-2">
+                  {goalSteps.slice(0, 3).map((g) => {
+                    const stepLine = g.stepLine;
+                    const added = note.toLowerCase().includes(stepLine.toLowerCase());
+                    return (
+                      <li key={g.goalId} className="flex flex-wrap items-start justify-between gap-2 rounded-[11px] border border-line/70 bg-black/20 px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <Link href={`/goals/${g.goalId}`} className="font-medium text-text underline-offset-4 hover:underline">
+                              {g.title}
+                            </Link>
+                            <span className={cn("tnum font-mono text-[11px]", g.pace === "behind" ? "text-warn" : g.pace === "hit" ? "text-ok" : "text-muted")}>
+                              {fmtMin(g.weekMin)}/{fmtMin(g.targetMin)}
+                              {g.pace === "behind" ? ` · ${fmtMin(g.gapMin)} behind` : g.pace === "hit" ? " · hit" : ""}
+                            </span>
+                            {g.onTodayPlan && (
+                              <span className="rounded-full border border-ok/30 bg-ok/10 px-2 py-0.5 text-[10.5px] text-ok">On plan</span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs text-muted">
+                            {g.nextAction ? (
+                              <>
+                                <span className="text-faint">{g.nextAction.source === "mentor" ? "Mentor order: " : g.nextAction.source === "task" ? "Open task: " : "Next step: "}</span>
+                                <span className="text-text">{g.nextAction.title}</span>
+                                <span className="tnum text-faint"> · {g.nextAction.minutes}m</span>
+                              </>
+                            ) : (
+                              <span>No next step yet — <Link href={`/goals/${g.goalId}`} className="underline">set one on Goals</Link></span>
+                            )}
+                          </p>
+                          {g.nextAction?.how && (
+                            <details className="mt-1 text-xs text-faint">
+                              <summary className="cursor-pointer hover:text-muted">How to execute</summary>
+                              <p className="mt-1 whitespace-pre-wrap text-muted">{g.nextAction.how}</p>
+                            </details>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!!busy || voice.busy || added}
+                          onClick={() => appendGoalStep(stepLine)}
+                          className={cn(
+                            "press inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] border px-2.5 text-xs transition-colors",
+                            added
+                              ? "border-ok/35 bg-ok/10 text-ok"
+                              : "border-line-hi text-text hover:border-hud/50 hover:text-hud",
+                          )}
+                        >
+                          {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          {added ? "In plan" : "Add to plan"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"

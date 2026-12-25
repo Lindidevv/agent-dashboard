@@ -4,6 +4,8 @@ import { syncCalendar } from "@/lib/autopilot";
 import { dayString } from "@/lib/calendar";
 import { dayItemKey, type DayItem } from "@/lib/day-intake";
 import { blocksForIntake, buildDayIntake, DAY_INTAKE_MAX, dayCalendar, dayReviewRows, extractDayItems, validateDayReview } from "@/lib/day-intake-server";
+import { matchGoalForItem } from "@/lib/goal-bridge";
+import { goalById, readGoals } from "@/lib/goals";
 import { guarded } from "@/lib/guard";
 import { remember, remembered, validRequestId } from "@/lib/idempotency";
 import { activeBlocks, readPlan, savePlanIf } from "@/lib/plan-store";
@@ -12,6 +14,7 @@ import { writePlanNote } from "@/lib/planner";
 import { syncDashboardTasks } from "@/lib/task-sync";
 import { ticktickConnected } from "@/lib/ticktick";
 import { ensureDayTodos, listTodos, type Todo } from "@/lib/todos";
+import { readVisionSafe } from "@/lib/vision";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -20,10 +23,10 @@ const fail = (error: string, status: number) => Response.json({ error }, { statu
 const changed = "Your day changed after this preview. Preview again before saving.";
 
 type SyncState = "synced" | "pending" | "not-connected" | "not-needed";
-type Draft = { day: string; tz: string; revision: string; items: DayItem[]; unresolved: string[]; clarifications: string[]; placement: ReturnType<typeof buildDayIntake> };
-type Receipt = { day: string; tasks: number; newTasks: number; blocks: number; calendar: SyncState; ticktick: SyncState; vault: boolean; calendarError?: string; ticktickError?: string };
+type Draft = { day: string; tz: string; revision: string; items: DayItem[]; unresolved: string[]; clarifications: string[]; placement: ReturnType<typeof buildDayIntake>; goalIds?: (string | null)[] };
+type Receipt = { day: string; tasks: number; newTasks: number; blocks: number; linkedGoals?: number; calendar: SyncState; ticktick: SyncState; vault: boolean; calendarError?: string; ticktickError?: string };
 type StoredReceipt = { receipt: Receipt; taskIds: string[] };
-type TaskEdit = { index: number; include?: boolean; title?: string; priority?: 1 | 2 | 3 };
+type TaskEdit = { index: number; include?: boolean; title?: string; priority?: 1 | 2 | 3; goalId?: string | null };
 
 function validateTaskEdits(raw: unknown, items: DayItem[]): Map<number, TaskEdit> | { error: string } {
   const edits = new Map<number, TaskEdit>();
@@ -52,6 +55,17 @@ function validateTaskEdits(raw: unknown, items: DayItem[]): Map<number, TaskEdit
       if (r.priority !== 1 && r.priority !== 2 && r.priority !== 3) return { error: "Invalid task priority." };
       edit.priority = r.priority;
     }
+    if ("goalId" in r && r.goalId !== undefined) {
+      if (r.goalId === null || r.goalId === "") {
+        edit.goalId = null;
+      } else if (typeof r.goalId === "string") {
+        const g = goalById(r.goalId.trim());
+        if (!g || g.done) return { error: "Choose an active goal or leave the task unlinked." };
+        edit.goalId = g.id;
+      } else {
+        return { error: "Choose an active goal or leave the task unlinked." };
+      }
+    }
     edits.set(idx, edit);
   }
   return edits;
@@ -69,11 +83,24 @@ async function makePreview(note: string) {
 function showPreview(cal: Awaited<ReturnType<typeof dayCalendar>>, parsed: Awaited<ReturnType<typeof extractDayItems>>) {
   const { items, unresolved, clarifications } = parsed;
   const current = readPlan(cal.today);
-  const placement = buildDayIntake(items, cal, current, listTodos());
+  const todos = listTodos();
+  const placement = buildDayIntake(items, cal, current, todos);
+  const openGoals = readGoals().filter((g) => !g.done);
+  const openGoalIds = new Set(openGoals.map((g) => g.id));
+  const visions = readVisionSafe();
+  const todoById = new Map(todos.map((t) => [t.id, t]));
+  const goalIds = items.map((item, i) => {
+    if (item.kind !== "task") return null;
+    const existing = placement.related[i] ? todoById.get(placement.related[i]!) : undefined;
+    if (existing?.goalId && openGoalIds.has(existing.goalId)) return existing.goalId;
+    return matchGoalForItem(item.title, openGoals, visions) ?? null;
+  });
   const draftId = randomUUID();
-  if (items.length) remember(DRAFT, draftId, { day: cal.today, tz: cal.tz, revision: planRevision(current), items, unresolved, clarifications, placement } satisfies Draft);
+  if (items.length) remember(DRAFT, draftId, { day: cal.today, tz: cal.tz, revision: planRevision(current), items, unresolved, clarifications, placement, goalIds } satisfies Draft);
   return Response.json({
     draftId, day: cal.today, items, unresolved, clarifications, ...placement,
+    goalIds,
+    goals: openGoals.map((g) => ({ id: g.id, title: g.title })),
     review: dayReviewRows(items, placement),
     calendarIssue: cal.issue, calendarVerified: cal.verified, calendarConnected: cal.connected,
     ticktickConnected: ticktickConnected(),
@@ -118,6 +145,19 @@ async function confirm(draftId: string, reviews?: unknown, rawTasks?: unknown) {
       if (excludedBlock) {
         return fail(`“${excludedBlock.title ?? draft.items[excludedBlock.index].title}” was excluded from tasks — uncheck its time block or include the task.`, 409);
       }
+      // Resolve goalId per task item: explicit edit (null clears) > auto-matched goalId from preview.
+      // Routines stay unlinked because they have no goal selector in review.
+      const resolvedGoalIds = new Map<number, string | undefined>();
+      draft.items.forEach((item, index) => {
+        if (item.kind !== "task") {
+          resolvedGoalIds.set(index, undefined);
+          return;
+        }
+        const edit = taskEdits.get(index);
+        const picked = edit && "goalId" in edit ? (edit.goalId ?? undefined) : (draft.goalIds?.[index] ?? undefined);
+        const g = picked ? goalById(picked) : undefined;
+        resolvedGoalIds.set(index, g && !g.done ? g.id : undefined);
+      });
       const requests = draft.items.flatMap((i, index) => {
         if (i.kind !== "task") return [];
         const edit = taskEdits.get(index);
@@ -127,7 +167,8 @@ async function confirm(draftId: string, reviews?: unknown, rawTasks?: unknown) {
         // Keep TickTick task title aligned with an explicit task edit or unambiguous block rename.
         const blockTitles = new Set(itemBlocks.map((b) => b.title).filter((t): t is string => !!t));
         const title = edit?.title ?? (blockTitles.size === 1 ? [...blockTitles][0] : i.title);
-        return [{ ...i, title, priority: edit?.priority ?? i.priority, index, key: dayItemKey(title) }];
+        const goalId = edit && "goalId" in edit ? (resolvedGoalIds.get(index) ?? null) : resolvedGoalIds.get(index);
+        return [{ ...i, title, priority: edit?.priority ?? i.priority, goalId, index, key: dayItemKey(title) }];
       });
       let commitError: string | undefined;
       const unchanged = (snapshot: typeof current) => {
@@ -147,10 +188,16 @@ async function confirm(draftId: string, reviews?: unknown, rawTasks?: unknown) {
         return new Map<number, Todo>(requests.map((r, i) => [r.index, saved.tasks[i]]));
       };
       let vault = false;
+      let savedBlocksCount = 0;
+      const linkedGoalIndices = new Set<number>();
+      for (const r of requests) if (r.goalId) linkedGoalIndices.add(r.index);
+      for (const b of initial.blocks) if (resolvedGoalIds.get(b.index)) linkedGoalIndices.add(b.index);
       if (initial.blocks.length) {
         const savedPlan = savePlanIf(draft.day, (snapshot) => {
           if (!unchanged(snapshot)) return null;
-          return [...activeBlocks(snapshot).map((b) => ({ ...b, blockId: b.id })), ...blocksForIntake(draft.day, draft.items, initial.blocks, persistTasks())];
+          const nextBlocks = blocksForIntake(draft.day, draft.items, initial.blocks, persistTasks(), resolvedGoalIds);
+          savedBlocksCount = nextBlocks.length;
+          return [...activeBlocks(snapshot).map((b) => ({ ...b, blockId: b.id })), ...nextBlocks];
         }, { tz: draft.tz });
         if (!savedPlan) return fail(commitError ?? changed, 409);
         vault = writePlanNote(draft.day, activeBlocks(savedPlan).map((b) => ({ ...b, blockId: b.id })), savedPlan.summary ?? "Reviewed daily plan", savedPlan.note ?? "");
@@ -163,7 +210,8 @@ async function confirm(draftId: string, reviews?: unknown, rawTasks?: unknown) {
         day: draft.day,
         tasks: counts.tasks,
         newTasks: counts.added,
-        blocks: initial.blocks.length,
+        blocks: savedBlocksCount || initial.blocks.length,
+        linkedGoals: linkedGoalIndices.size,
         calendar: !initial.blocks.length ? "not-needed" : cal.connected ? "pending" : "not-connected",
         ticktick: !counts.tasks ? "not-needed" : ticktickConnected() ? "pending" : "not-connected",
         vault,

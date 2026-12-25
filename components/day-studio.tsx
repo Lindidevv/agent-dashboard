@@ -2,17 +2,35 @@
 import { useEffect, useState, useRef, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check, Pencil, Plus, ArrowUpRight } from "lucide-react";
+import { Bell, Check, MessageCircle, Pencil, Plus, ArrowUpRight, Target } from "lucide-react";
+import type { GoalStep } from "@/lib/goal-bridge";
 import type { Vision } from "@/lib/vision";
 import { SplitReveal } from "./calm-motion";
 import { Horizon } from "./horizon";
 
 const inks = { peach: "#e5a373", mint: "#95c99d", sky: "#8bbad0", lilac: "#c9b3d6" };
+const fmtMin = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 type Sample = { day: string; done: number; total: number };
 function date(day: string, options: Intl.DateTimeFormatOptions) {
   return new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
 }
-export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]; week: Sample[]; owner: boolean; now: string; tz: string }) {
+export function DayStudio({
+  initial,
+  week,
+  owner,
+  now,
+  tz,
+  goals = [],
+  goalSteps = [],
+}: {
+  initial: Vision[];
+  week: Sample[];
+  owner: boolean;
+  now: string;
+  tz: string;
+  goals?: { id: string; title: string }[];
+  goalSteps?: GoalStep[];
+}) {
   const today = week[6].day;
   const router = useRouter();
   const [edit, setEdit] = useState<Vision | null>();
@@ -59,6 +77,13 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
   const due = (i: Vision) => i.reminder && i.reminder <= clock && !i.completed.includes(today);
   const lead = items.find(due) ?? items.find((i) => !i.completed.includes(today)) ?? items[0];
   const progress = (current.done + current.checks) / Math.max(1, current.total + items.length);
+  const stepByGoal = new Map(goalSteps.map((s) => [s.goalId, s]));
+  const goalTitleById = new Map(goals.map((g) => [g.id, g.title]));
+
+  function sendStepToPlanner(stepText: string) {
+    window.dispatchEvent(new CustomEvent("today-plan-transcript", { detail: stepText, cancelable: true }));
+  }
+
   async function submit(data: object) {
     setError("");
     setBusy(true);
@@ -98,6 +123,12 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
             <a href="#plan" className="dawn-action">
               Plan day <ArrowUpRight size={16} />
             </a>
+            <Link className="dawn-tool" href="/goals">
+              Goals
+            </Link>
+            <Link className="dawn-tool" href="/buddy">
+              Buddy
+            </Link>
             {owner && (
               <Link className="dawn-tool" href="/mirror">
                 Reflect
@@ -172,6 +203,22 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
             Why it matters (optional)
             <textarea name="why" rows={2} maxLength={240} defaultValue={edit?.why} />
           </label>
+          {(goals.length > 0 || !!edit?.goalId) && (
+            <label>
+              Linked goal (optional)
+              <select name="goalId" defaultValue={edit?.goalId ?? ""}>
+                <option value="">None (standalone vision)</option>
+                {edit?.goalId && !goals.some((g) => g.id === edit.goalId) && (
+                  <option value={edit.goalId}>Linked goal (completed/archived)</option>
+                )}
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="flex flex-wrap items-end gap-4">
             <label>
               Daily reminder (optional) · {new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts().find(part => part.type === "timeZoneName")?.value}
@@ -221,6 +268,11 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
         <ul className="vision-list">
           {items.map((i) => {
             const done = i.completed.includes(today);
+            const step = i.goalId ? stepByGoal.get(i.goalId) : undefined;
+            const linkedGoalName = step?.title ?? (i.goalId ? goalTitleById.get(i.goalId) : undefined);
+            const askPrompt = step?.nextAction
+              ? `Help me move my vision "${i.title}" (goal: ${step.title}) forward today — next step is "${step.nextAction.title}". What's the best way to execute it?`
+              : `What's one concrete step I should put on today's plan to move "${i.title}" forward?`;
             return (
               <li key={i.id} style={{ "--ink": inks[i.color] } as CSSProperties}>
                 <button
@@ -235,6 +287,34 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
                 <div className="min-w-0 flex-1">
                   <h3>{i.title}</h3>
                   {i.why && <p className="mt-1 text-sm text-muted">{i.why}</p>}
+                  {linkedGoalName && (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                      <Link href={`/goals/${i.goalId}`} className="inline-flex items-center gap-1 text-text underline-offset-4 hover:underline">
+                        <Target size={12} className="text-hud shrink-0" aria-hidden />
+                        <span>{linkedGoalName}</span>
+                      </Link>
+                      {step && (
+                        <span className="tnum font-mono text-[11px] text-muted">
+                          {fmtMin(step.weekMin)}/{fmtMin(step.targetMin)} this week
+                          {step.pace === "behind" ? " · behind" : step.pace === "hit" ? " · hit" : " · on pace"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {step?.nextAction && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <span className="min-w-0 truncate">Next: {step.nextAction.title} ({step.nextAction.minutes}m)</span>
+                      {!step.onTodayPlan && (
+                        <button
+                          type="button"
+                          onClick={() => sendStepToPlanner(step.stepLine)}
+                          className="rounded-full border border-line-hi px-2 py-0.5 text-[11px] text-text hover:border-hud/50 hover:text-hud"
+                        >
+                          + Plan step
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
                     {done ? "Checked in today" : due(i) ? "Ready for your check-in" : "Daily check-in"}
                     {i.reminder && (
@@ -243,6 +323,12 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
                         {i.reminder}
                       </>
                     )}
+                    <Link
+                      href={`/buddy?ask=${encodeURIComponent(askPrompt)}`}
+                      className="inline-flex items-center gap-1 text-muted hover:text-text"
+                    >
+                      <MessageCircle size={12} aria-hidden /> Ask Buddy
+                    </Link>
                   </p>
                 </div>
                 <button
@@ -261,7 +347,7 @@ export function DayStudio({ initial, week, owner, now, tz }: { initial: Vision[]
           })}
         </ul>
       ) : (
-        <p className="text-muted">Pin a goal, add a reason and check in once a day. Reminders are optional.</p>
+        <p className="text-muted">Pin a vision, link it to a goal and check in once a day. Reminders are optional.</p>
       )}
       {error && (
         <p role="alert" className="mt-3 text-warn">

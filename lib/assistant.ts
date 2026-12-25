@@ -10,6 +10,7 @@ import { groqJSON } from "./groq";
 import { nemotron, nvidiaReady } from "./nvidia";
 import { remainingMin, todosFor } from "./todos";
 import { dataDir, isOwner } from "./tenant";
+import { visionSummaryForContext } from "./vision";
 
 // The Day assistant (v5): knows today's plan, tasks, calendar and goals, and helps Lind finish the day.
 // - chat: quick back-and-forth on a fast model (Groq, then Nemotron). Replies may carry actions —
@@ -24,6 +25,8 @@ export type AssistantAction =
   | { type: "move_block"; blockId: string }
   | { type: "focus"; blockId: string }
   | { type: "replan"; note?: string }
+  | { type: "plan_goal"; goalId: string; note?: string }
+  | { type: "check_vision"; visionId: string }
   | { type: "add_event"; title: string; date: string; start?: string; end?: string }
   | { type: "draft_reply"; mailId: string; note?: string };
 
@@ -113,12 +116,13 @@ function waitingMail() {
 const fmt = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 
 // Everything the assistant needs about today, as compact text with the ids actions refer to.
-export async function dayContext(): Promise<string> {
+export async function dayContext(opts: { includeVision?: boolean; includeGoals?: boolean } = {}): Promise<string> {
+  const { includeVision = true, includeGoals = true } = opts;
   const tz = coachTz();
   const c = coachNow();
   const p = await dayProgress();
   const t = todosFor(c.day);
-  const goals = goalProgress();
+  const goals = includeGoals ? goalProgress() : [];
   let events: string[] = [];
   if (calendarReadable()) {
     const a = await agenda(1).catch(() => null);
@@ -127,6 +131,7 @@ export async function dayContext(): Promise<string> {
   const pri = ["none", "low", "medium", "high"];
   const task = (x: (typeof t.today)[number]) =>
     `- [${x.id}] ${x.title} | ${pri[x.priority]} | ${fmt(remainingMin(x))} left of ${fmt(x.estimateMin)}${x.due ? ` | due ${x.due.replace("T", " ")}` : ""}${x.goalId ? ` | goal ${x.goalId}` : ""}${x.subtasks.length ? ` | steps ${x.subtasks.filter((s) => s.done).length}/${x.subtasks.length}` : ""}`;
+  const vision = includeVision ? visionSummaryForContext(c.day) : { text: "", checked: 0, total: 0 };
   return [
     `Now ${clockNow(tz)} on ${c.day} (${tz}). Work day ends ${process.env.PLAN_DAY_END ?? "23:00"}: ${fmt(p.untilEndMin)} left, ${fmt(p.freeMin)} of it free of calendar events.`,
     `Progress: ${p.percent}% of today's work done (expected ~${p.expected}% by now → ${p.pace}). Tasks ${p.tasksDone}/${p.tasksTotal}. ${fmt(p.workLeftMin)} of task work left${p.overloadMin ? ` — ${fmt(p.overloadMin)} MORE than the free time left` : ""}. Blocks ${p.blocksDone}/${p.blocksTotal}, ${fmt(p.focusMin)} focused.${p.blocks ? ` Time blocking: ${fmt(p.blocks.doneMin)} of the ${fmt(p.blocks.dueMin)} planned so far actually done (${p.blocks.behindMin ? `${fmt(p.blocks.behindMin)} behind` : "on track"})${p.blocks.missed.length ? `; missed blocks: ${p.blocks.missed.map((m) => `[${m.id}] ${m.start} ${m.title}`).join(", ")}` : ""}.` : ""}`,
@@ -137,7 +142,8 @@ export async function dayContext(): Promise<string> {
     `Today's open tasks:\n${t.today.map(task).join("\n") || "none"}`,
     `Done today: ${t.done.map((x) => x.title).join("; ") || "nothing yet"}`,
     `Email waiting on him (id | from | subject):\n${waitingMail().map((m) => `- [${m.id}] ${m.from}${m.account ? ` → ${m.account}` : ""} | ${m.subject}`).join("\n") || "none"}`,
-    `Goals (id | title | next action | this week):\n${goals.map((g) => `- [${g.goal.id}] ${g.goal.title} | next: ${g.goal.next || "—"} | ${fmt(g.weekMin)} of ${fmt(g.targetMin)}, ${g.streak}-day streak`).join("\n") || "none"}`,
+    ...(includeGoals ? [`Goals (id | title | next action | this week):\n${goals.map((g) => `- [${g.goal.id}] ${g.goal.title} | next: ${g.goal.next || "—"} | ${fmt(g.weekMin)} of ${fmt(g.targetMin)}, ${g.streak}-day streak`).join("\n") || "none"}`] : []),
+    ...(vision.total ? [`Vision board (${vision.checked}/${vision.total} checked in today):\n${vision.text}`] : []),
     ...accountabilityLines(c.day),
   ].join("\n\n");
 }
@@ -168,6 +174,8 @@ export const ACTIONS_SPEC = `Actions Lind can apply with one tap (only use ids t
 {"type":"move_block","blockId":string}  — moves a plan block to tomorrow
 {"type":"focus","blockId":string}  — opens focus mode on it
 {"type":"replan","note":string}  — re-plans the rest of today
+{"type":"plan_goal","goalId":string,"note":string}  — opens today's planner pre-filled with the concrete step for that goal
+{"type":"check_vision","visionId":string}  — checks in on a Vision Board card for today
 {"type":"add_event","title":string,"date":"YYYY-MM-DD","start":"HH:MM","end":"HH:MM"}  — puts an event on his Google Calendar (with alarms)
 {"type":"draft_reply","mailId":string,"note":string}  — writes a reply into his Gmail Drafts (never sends); note = what to say
 Each action also has "label": the button text, 2-5 words.`;
@@ -175,7 +183,7 @@ Each action also has "label": the button text, 2-5 words.`;
 const VOICE = `You are Lind's day assistant. He's a first-year CS student in Pristina running AI products, a 200k-follower TikTok and a news site, and he wants to finish everything he planned today and move his goals every day. Be a sharp, warm coach: short, concrete, honest about time. Prefer the smallest next step that starts now. Reply in the language he writes in.`;
 
 export function cleanActions(raw: unknown): (AssistantAction & { label: string })[] {
-  const types = ["add_task", "schedule", "done", "move_block", "focus", "replan", "add_event", "draft_reply"];
+  const types = ["add_task", "schedule", "done", "move_block", "focus", "replan", "plan_goal", "check_vision", "add_event", "draft_reply"];
   return (Array.isArray(raw) ? raw : [])
     .filter((a) => a && typeof a === "object" && types.includes((a as { type?: string }).type ?? ""))
     .map((a) => ({ ...(a as AssistantAction), label: String((a as { label?: string }).label ?? "Apply").slice(0, 40) }))

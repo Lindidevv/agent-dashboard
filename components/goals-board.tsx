@@ -114,8 +114,8 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
         </div>
         <div className="flex flex-col items-start gap-2">
           <PushSwitch />
-          <Link href="/calendar#assistant" className="flex items-center gap-1.5 text-xs text-muted hover:text-text">
-            <MessageCircle className="h-3.5 w-3.5 text-hermes" /> Ask the Day assistant how to hit these
+          <Link href="/buddy?ask=How+am+I+doing+on+my+goals+this+week%2C+and+what+do+I+need+to+do+today+to+reach+them%3F" className="flex items-center gap-1.5 text-xs text-muted hover:text-text">
+            <MessageCircle className="h-3.5 w-3.5 text-hermes" /> Ask Buddy what to do to hit these
           </Link>
         </div>
       </section>
@@ -198,13 +198,20 @@ export function GoalsBoard({ progress, recap, today, todos }: { progress: GoalPr
                 )}
                 {!p.goal.done && <GoalTaskInput onAdd={(title) => addTask(p.goal.id, title, p.taskMin)} busy={busy === `task:${p.goal.id}`} />}
                 {!p.goal.done && (
-                  <div className="relative mt-4 flex gap-2">
+                  <div className="relative mt-4 flex flex-wrap gap-2">
                     <button onClick={() => void act("focus", p.goal.id, p.sessionMin)} disabled={!!busy} className="press flex h-10 flex-1 items-center justify-center gap-2 rounded-[11px] bg-text text-sm font-medium text-bg">
                       {busy === `focus:${p.goal.id}` ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Focus now · {p.sessionMin}m
                     </button>
                     <button onClick={() => void act("plan", p.goal.id, p.sessionMin)} disabled={!!busy} className="press flex h-10 items-center gap-2 rounded-[11px] border border-line px-3 text-sm text-muted hover:text-text" aria-label={`Plan ${p.sessionMin} minutes on ${p.goal.title} into today`}>
                       {busy === `plan:${p.goal.id}` ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />} Plan
                     </button>
+                    <Link
+                      href={`/buddy?ask=${encodeURIComponent(`Help me move "${p.goal.title}" forward today${p.goal.next ? ` (next step: ${p.goal.next})` : ""}. What should I do first?`)}`}
+                      className="press flex h-10 items-center gap-1.5 rounded-[11px] border border-line px-3 text-sm text-muted hover:text-text"
+                      aria-label={`Ask Buddy about ${p.goal.title}`}
+                    >
+                      <MessageCircle className="h-4 w-4 text-hermes" /> Buddy
+                    </Link>
                   </div>
                 )}
               </li>

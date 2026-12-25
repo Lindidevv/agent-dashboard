@@ -176,12 +176,13 @@ export function buildDayIntake(items: DayItem[], cal: CalendarContext, current: 
   return { blocks, left, tentative: cal.verified ? [] : scheduled.blocks, related: related.map((t) => t?.id ?? null) };
 }
 
-export function blocksForIntake(day: string, items: DayItem[], blocks: ReturnType<typeof buildDayIntake>["blocks"], tasks: Map<number, Todo>) {
+export function blocksForIntake(day: string, items: DayItem[], blocks: ReturnType<typeof buildDayIntake>["blocks"], tasks: Map<number, Todo>, goalIds?: Map<number, string | undefined>) {
   return blocks.map((b) => {
     const item = items[b.index];
     const task = tasks.get(b.index);
     const title = b.title ?? item.title;
-    return { start: b.start, end: b.end, blockId: blockId(day, b.start, title), title, taskId: task?.id,
+    const goalId = goalIds?.has(b.index) ? goalIds.get(b.index) : task?.goalId;
+    return { start: b.start, end: b.end, blockId: blockId(day, b.start, title), title, taskId: task?.id, ...(goalId ? { goalId } : {}),
       kind: (item.kind === "routine" ? "routine" : item.minutes >= 60 ? "focus" : "task") as "routine" | "focus" | "task", pinned: !!item.start || !!b.edited };
   });
 }

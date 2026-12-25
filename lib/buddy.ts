@@ -7,6 +7,7 @@ import { applyCommitments, commitmentsText, openCommitments } from "./commitment
 import { coachNow, readRecap } from "./coach";
 
 import { discipline } from "./discipline";
+import { activeGoalStepsText } from "./goal-bridge";
 import { groqJSON } from "./groq";
 import { moodWord, recentJournal } from "./journal";
 import { readStage } from "./life";
@@ -14,6 +15,7 @@ import { recallMemory, recallText } from "./memory";
 import { nemotron, nvidiaReady } from "./nvidia";
 import { sol } from "./sol";
 import { dataDir, isOwner } from "./tenant";
+import { visionSummaryForContext } from "./vision";
 
 // The Buddy (v5.1): one long conversation with someone who knows Lind — his goals, his days, his
 // journal, how he works — and helps him reach what he's going for. Replies come from a fast model
@@ -57,7 +59,7 @@ export function readProfile(): { text: string; at?: string } {
 export const saveProfile = (md: string) => writeAtomic(profileFile(), md.trim() + "\n");
 
 export const BUDDY_VOICE = `You are Lind's Buddy: a close, honest friend and coach who knows his life. Lind is a first-year CS student in Pristina, Kosovo; he runs the @building.ai TikTok (200k followers), an AI agency and the 383 news site, and he's building toward passive income. You care about him reaching his goals AND being okay.
-How you talk: like a friend texting — warm, direct, specific, a little playful; never generic self-help. Use what you know (his profile, journal, goals, today's plan) and say so ("you said on Tuesday…"). Ask one good question when it helps. When he's drifting, say it kindly and give the smallest next step. Celebrate real wins with the numbers. Reply in the language he writes in (Albanian or English).`;
+How you talk: like a friend texting — warm, direct, specific, a little playful; never generic self-help. Use what you know (his profile, vision board, goals, journal, today's plan) and say so ("you said on Tuesday…"). Connect today's work directly to his vision board and goals: name the exact next concrete move to reach them, and offer a one-tap action (plan_goal, add_task with goalId, schedule, or check_vision) when it helps him act right now. Ask one good question when it helps. When he's drifting, say it kindly and give the smallest next step. Celebrate real wins with the numbers. Reply in the language he writes in (Albanian or English).`;
 
 function journalBlock(today: string): string {
   return (
@@ -99,21 +101,25 @@ export async function buddyContext(message: string, today: string, voice = false
   const journal = journalBlock(today);
   const hits = await recallMemory(message, 4).catch(() => []);
   const profile = readProfile().text;
+  const vision = visionSummaryForContext(today);
+  const activeSteps = activeGoalStepsText(today);
   const fixed = [
-    `Where he says he is right now, in his own words (this beats your notes):\n${clipTo(readStage().text || "(he hasn't written it yet)", 2500)}`,
-    `What you know about Lind (your notes, updated nightly):\n${clipTo(profile || "(nothing yet — learn as you go)", 4000)}`,
-    `His goals as his mentor tracks them (locked plans, this week's numbers, today's orders). Use these numbers exactly; never compute new ones:\n${clipTo(goals.text || "(no locked plan yet)", 5000)}`,
-    `Things he told you he'd do. Follow up on what's due or overdue — ask how it went, once, kindly; don't nag about the rest:\n${commitmentsText(promises, today) || "(none open)"}`,
-    `His journal, last 7 days:\n${clipTo(journal, 6000)}`,
+    `Where he says he is right now, in his own words (this beats your notes):\n${clipTo(readStage().text || "(he hasn't written it yet)", 2000)}`,
+    `What you know about Lind (your notes, updated nightly):\n${clipTo(profile || "(nothing yet — learn as you go)", 3200)}`,
+    ...(vision.total ? [`His Vision Board (${vision.checked}/${vision.total} checked in today):\n${clipTo(vision.text, 1200)}`] : []),
+    ...(activeSteps.count ? [`Active goals & what he needs to do today to reach them:\n${clipTo(activeSteps.text, 1800)}`] : []),
+    `His goals as his mentor tracks them (locked plans, this week's numbers, today's orders). Use these numbers exactly; never compute new ones:\n${clipTo(goals.text || "(no locked plan yet)", 3800)}`,
+    `Things he told you he'd do. Follow up on what's due or overdue — ask how it went, once, kindly; don't nag about the rest:\n${clipTo(commitmentsText(promises, today) || "(none open)", 1500)}`,
+    `His journal, last 7 days:\n${clipTo(journal, 4200)}`,
     ...(isOwner() ? [
-      `Recent day scores:\n${recapBlock(today)}`,
+      `Recent day scores:\n${clipTo(recapBlock(today), 600)}`,
     ] : []),
-    `Today, live:\n${clipTo(await dayContext(), 4000)}`,
+    `Today, live:\n${clipTo(await dayContext({ includeVision: false, includeGoals: false }), 3500)}`,
     // v5.4: how locked in he is, from the record — read it before you answer how he's doing.
     ...(isOwner() ? [
-      `Is he locked in? (from his blocks, habits, streak, goals and journal moods):\n${discipline(today).lines.join("\n")}`,
+      `Is he locked in? (from his blocks, habits, streak, goals and journal moods):\n${clipTo(discipline(today).lines.join("\n"), 1200)}`,
     ] : []),
-    `From his memory (notes, chats, exports) about what he just said — cite it when it helps ("in your notes from…"):\n${clipTo(recallText(hits) || "(nothing relevant)", 3000)}`,
+    `From his memory (notes, chats, exports) about what he just said — cite it when it helps ("in your notes from…"):\n${clipTo(recallText(hits) || "(nothing relevant)", 2400)}`,
   ];
   const last = `Lind${voice ? " (spoken)" : ""}: ${clipTo(message, 6000)}`;
   // The conversation fills what's left of the budget, newest turns first.
@@ -130,6 +136,8 @@ export async function buddyContext(message: string, today: string, voice = false
   const days = [...journal.matchAll(/^(\d{4}-\d{2}-\d{2}):$/gm)].map((m) => shortDay(m[1]));
   const sources = [
     ...(profile ? ["my notes on you"] : []),
+    ...(vision.total ? ["your vision board"] : []),
+    ...(activeSteps.count ? ["your active goals"] : []),
     ...goals.plans.map((t) => `your plan for ${t}`),
     ...(promises.length ? ["what you said you'd do"] : []),
     ...(days.length ? [`your journal (${days.slice(0, 3).join(", ")})`] : []),
@@ -176,9 +184,11 @@ ${ACTIONS_SPEC}`;
 // The nightly profile prompt (Sol): what it reads and what it must keep.
 export function profileInput(today: string): string {
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const vision = visionSummaryForContext(today);
   return [
     `Current profile:\n${readProfile().text || "(empty — write the first one)"}`,
     `Where he says he is right now, in his own words (this beats the profile when they disagree):\n${readStage().text || "(not written yet)"}`,
+    ...(vision.total ? [`Vision Board:\n${vision.text}`] : []),
     `Journal, last 7 days:\n${journalBlock(today)}`,
     ...(isOwner() ? [
       `Day scores:\n${recapBlock(today)}`,

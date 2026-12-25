@@ -576,3 +576,94 @@ test("intake rejects blocks for excluded tasks and never reports TickTick synced
   assert.equal(receipt.ticktick, "pending");
   assert.match(receipt.ticktickError ?? "", /rate limit|sync/i);
 });
+
+test("intake auto-matches items to open goals and persists goalId onto both saved todos and plan blocks", async (t) => {
+  const date = "2026-12-20";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(date + "T08:00:00Z") });
+  eventsOverride = [];
+  const { writeGoals } = await import("../lib/goals");
+  const { writeVision } = await import("../lib/vision");
+  writeGoals([
+    { id: "goal-algorithms", horizon: "now", title: "Master algorithms exam", next: "Practice graph trees", why: "CS degree", weeklyMin: 240, done: false },
+    { id: "goal-383", horizon: "short", title: "Ship 383 subscriber funnel", next: "Write landing copy", why: "Revenue", weeklyMin: 300, done: false },
+  ]);
+  writeVision([
+    { id: "v-383", title: "Kosovo newsroom growth", why: "Independent media", color: "mint", goalId: "goal-383", completed: [] },
+  ]);
+  t.after(() => {
+    eventsOverride = undefined;
+    writeGoals([]);
+    writeVision([]);
+  });
+
+  const draft = await (await request({
+    note: "From 10:00 to 11:00 study algorithms trees; from 11:30 to 12:30 write Kosovo newsroom copy; buy groceries for 30 min",
+  })).json();
+  assert.deepEqual(draft.goalIds, ["goal-algorithms", "goal-383", null]);
+  assert.equal(draft.goals.length, 2);
+
+  // Reject bogus goalId cleanly
+  const badGoal = await request({
+    draftId: draft.draftId,
+    reviews: draft.review,
+    tasks: [{ index: 0, include: true, goalId: "goal-nonexistent" }],
+  });
+  assert.equal(badGoal.status, 400);
+
+  // Confirm: keep item 0 linked to goal-algorithms, unlink item 1 (goalId: null), leave item 2 unlinked
+  const saved = await request({
+    draftId: draft.draftId,
+    reviews: draft.review.filter((r: any) => r.index !== 2),
+    tasks: [
+      { index: 0, include: true, goalId: "goal-algorithms" },
+      { index: 1, include: true, goalId: null },
+      { index: 2, include: false },
+    ],
+  });
+  assert.equal(saved.status, 200);
+  const receipt = await saved.json();
+  assert.equal(receipt.linkedGoals, 1);
+
+  const dayTodos = listTodos().filter((x) => x.day === date);
+  const algoTodo = dayTodos.find((x) => /algorithms/i.test(x.title));
+  const copyTodo = dayTodos.find((x) => /newsroom/i.test(x.title));
+  assert.equal(algoTodo?.goalId, "goal-algorithms");
+  assert.equal(copyTodo?.goalId, undefined);
+
+  const dayBlocks = readPlan(date)?.blocks ?? [];
+  const algoBlock = dayBlocks.find((b) => /algorithms/i.test(b.title));
+  const copyBlock = dayBlocks.find((b) => /newsroom/i.test(b.title));
+  assert.equal(algoBlock?.goalId, "goal-algorithms");
+  assert.equal(copyBlock?.goalId, undefined);
+
+  // Relinking and unlinking an existing task must update BOTH Todo and PlanBlock cleanly,
+  // completed goals are rejected, and routine items stay unlinked.
+  writeGoals([
+    { id: "goal-algorithms", horizon: "now", title: "Master algorithms exam", next: "Practice graph trees", why: "CS degree", weeklyMin: 240, done: false },
+    { id: "goal-383", horizon: "short", title: "Ship 383 subscriber funnel", next: "Write landing copy", why: "Revenue", weeklyMin: 300, done: false },
+    { id: "goal-finished", horizon: "now", title: "Finished goal", next: "", why: "", done: true },
+  ]);
+  const secondDraft = await (await request({
+    note: "From 14:00 to 15:00 study algorithms trees; lunch with algorithms club from 13:00 to 13:30",
+  })).json();
+  assert.equal(secondDraft.goalIds[0], "goal-algorithms");
+  assert.equal(secondDraft.goalIds[1], null, "routine items must not be auto-linked to goals");
+
+  const finishedErr = await request({
+    draftId: secondDraft.draftId,
+    reviews: [secondDraft.review[0]],
+    tasks: [{ index: 0, include: true, goalId: "goal-finished" }],
+  });
+  assert.equal(finishedErr.status, 400);
+
+  const unlinked = await request({
+    draftId: secondDraft.draftId,
+    reviews: [secondDraft.review[0]],
+    tasks: [{ index: 0, include: true, goalId: null }],
+  });
+  assert.equal(unlinked.status, 200);
+  const unlinkedReceipt = await unlinked.json();
+  assert.equal(unlinkedReceipt.linkedGoals, 0);
+  assert.equal(listTodos().find((x) => x.day === date && /algorithms/i.test(x.title))?.goalId, undefined);
+  assert.equal(readPlan(date)?.blocks.find((b) => b.start === "14:00")?.goalId, undefined);
+});

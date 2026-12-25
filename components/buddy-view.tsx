@@ -1,15 +1,20 @@
 "use client";
 
-import { ArrowUp, Check, LoaderCircle, Mic, NotebookPen, Square, Trash2, Wand2 } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Mic, NotebookPen, Sparkles, Square, Target, Trash2, Wand2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AssistantAction } from "@/lib/assistant";
 import type { BuddyTurn } from "@/lib/buddy";
+import type { GoalStep } from "@/lib/goal-bridge";
 import type { JournalDay, JournalEntry } from "@/lib/journal";
 import { cn } from "@/lib/utils";
+import type { Vision } from "@/lib/vision";
 import { Md } from "./md";
 import { Orb } from "./orb";
 import { audioFilename, useRecorder } from "./use-recorder";
+
+const fmtMin = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 
 // The Buddy page (v5.1): tonight's journal (type it or say it, with a mood) and one long conversation
 // with a Buddy that knows your goals, your days and what you've told it. Its actions (add a task, put
@@ -34,15 +39,73 @@ async function transcribe(audio: Blob): Promise<string> {
   return String(out?.text ?? "").trim();
 }
 
-export function BuddyView({ initialThread, today, week, focusJournal, profileAt, locked, obsidian, name = "Lind" }: { name?: string; initialThread: BuddyTurn[]; today: JournalDay; week: JournalDay[]; focusJournal: boolean; profileAt: string | null; locked?: { score: number; label: string }; obsidian: boolean }) {
+export function BuddyView({
+  initialThread,
+  today,
+  week,
+  focusJournal,
+  profileAt,
+  locked,
+  obsidian,
+  name = "Lind",
+  day,
+  initialAsk,
+  visions: initialVisions = [],
+  goalSteps = [],
+}: {
+  name?: string;
+  day?: string;
+  initialThread: BuddyTurn[];
+  today: JournalDay;
+  week: JournalDay[];
+  focusJournal: boolean;
+  initialAsk?: string;
+  visions?: Vision[];
+  goalSteps?: GoalStep[];
+  profileAt: string | null;
+  locked?: { score: number; label: string };
+  obsidian: boolean;
+}) {
+  const activeDay = day ?? today.day;
   const [thread, setThread] = useState(initialThread);
+  const [visions, setVisions] = useState(initialVisions);
+  const [visionBusy, setVisionBusy] = useState("");
   const [thinking, setThinking] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialAsk ?? "");
   const [err, setErr] = useState("");
   const [applied, setApplied] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const router = useRouter();
   const end = useRef<HTMLDivElement>(null);
+  const chatInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => setVisions(initialVisions), [initialVisions]);
+  useEffect(() => {
+    if (!initialAsk) return;
+    setText(initialAsk);
+    chatInput.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    chatInput.current?.focus();
+  }, [initialAsk]);
+
+  async function toggleVision(v: Vision) {
+    setVisionBusy(v.id);
+    setErr("");
+    try {
+      const done = !v.completed.includes(activeDay);
+      const res = await fetch("/api/vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "check", id: v.id, day: activeDay, done }),
+      });
+      const out = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(out?.error ?? "Couldn't update vision board.");
+      setVisions(out.items);
+      router.refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVisionBusy("");
+    }
+  }
   const chatMic = useRecorder(async (audio) => {
     setErr("");
     try {
@@ -92,6 +155,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
       if (r.href) return router.push(r.href);
       setApplied((x) => ({ ...x, [key]: r.msg ?? "Done." }));
       if (r.link) window.open(r.link, "_blank", "noopener");
+      router.refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -100,6 +164,12 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
   }
 
   const orbState = chatMic.recording ? "listening" : thinking ? "thinking" : "idle";
+  const topBehind = goalSteps.find((g) => g.pace === "behind" && !g.onTodayPlan) ?? goalSteps[0];
+  const quickPrompts = [
+    ...(topBehind ? [`What's the smallest concrete move for "${topBehind.title}" today?`] : []),
+    ...QUICK,
+  ].slice(0, 4);
+  const checkedVisions = visions.filter((v) => v.completed.includes(activeDay)).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -109,7 +179,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
           <div className="relative h-24 w-24 shrink-0">
             <Orb className="h-full w-full" state={orbState} />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[200px] flex-1">
             <p className="hud-label">your buddy</p>
             <h1 className="mt-1 text-[1.9rem] leading-none font-semibold tracking-[-0.04em]">Hey {name}.</h1>
             {locked && (
@@ -119,13 +189,115 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
               </p>
             )}
             <p className="mt-2 max-w-md text-[14px] leading-relaxed text-muted">
-              Talk about your day, your goals and how to actually get there. I read your journal, your plan and your scores
+              Talk about your day, your vision board, your goals and how to actually get there. I read your journal, your plan and your scores
               {profileAt ? ` — my notes on you were last updated ${new Date(profileAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.` : "."}
             </p>
           </div>
           <WeekMoods week={week} />
         </div>
       </header>
+
+      {(visions.length > 0 || goalSteps.length > 0) && (
+        <section aria-label="Vision and goals right now" className="panel grid gap-4 p-4 sm:grid-cols-2">
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-text">
+                <Target className="h-3.5 w-3.5 text-hud" aria-hidden />
+                To reach your goals today
+              </p>
+              <Link href="/goals" className="text-xs text-muted hover:text-text">Goals</Link>
+            </div>
+            {goalSteps.length === 0 ? (
+              <p className="mt-2 text-xs text-muted">No active goals yet — set one on <Link href="/goals" className="underline">Goals</Link>.</p>
+            ) : (
+              <ul className="mt-2.5 space-y-2">
+                {goalSteps.slice(0, 3).map((g) => {
+                  const stepLine = g.stepLine;
+                  return (
+                    <li key={g.goalId} className="rounded-[12px] border border-line bg-black/20 p-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <Link href={`/goals/${g.goalId}`} className="truncate font-medium text-text hover:underline">{g.title}</Link>
+                        <span className={cn("tnum shrink-0 font-mono text-[10.5px]", g.pace === "behind" ? "text-warn" : g.pace === "hit" ? "text-ok" : "text-muted")}>
+                          {fmtMin(g.weekMin)}/{fmtMin(g.targetMin)}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-xs text-muted">
+                        {g.nextAction ? `${g.nextAction.source === "mentor" ? "Mentor: " : "Next: "}${g.nextAction.title}` : "No next step yet"}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11.5px]">
+                        <button
+                          type="button"
+                          onClick={() => void send(`How should I execute "${g.nextAction?.title ?? g.title}" today to reach "${g.title}"?`)}
+                          disabled={thinking}
+                          className="rounded-full border border-line-hi px-2.5 py-0.5 text-text hover:border-hud/50 hover:text-hud disabled:opacity-50"
+                        >
+                          Coach me on this
+                        </button>
+                        <Link
+                          href={`/calendar?replan=${encodeURIComponent(stepLine)}#plan`}
+                          className="inline-flex items-center gap-0.5 text-muted hover:text-text"
+                        >
+                          Plan today <ArrowUpRight className="h-3 w-3" aria-hidden />
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {visions.length > 4 && (
+              <p className="mt-2 text-xs text-muted">
+                <Link href="/calendar#vision" className="hover:text-text">+{visions.length - 4} more on Today&apos;s board</Link>
+              </p>
+            )}
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-text">
+                <Sparkles className="h-3.5 w-3.5 text-hud" aria-hidden />
+                Vision board · <span className="tnum text-muted">{checkedVisions}/{visions.length}</span>
+              </p>
+              <Link href="/calendar#vision" className="text-xs text-muted hover:text-text">Edit board</Link>
+            </div>
+            {visions.length === 0 ? (
+              <p className="mt-2 text-xs text-muted">Pin what you&apos;re working toward on <Link href="/calendar#vision" className="underline">Today&apos;s vision board</Link>.</p>
+            ) : (
+              <ul className="mt-2.5 space-y-1.5">
+                {visions.slice(0, 4).map((v) => {
+                  const done = v.completed.includes(activeDay);
+                  return (
+                    <li key={v.id} className="flex items-center gap-2.5 rounded-[12px] border border-line bg-black/20 px-2.5 py-2">
+                      <button
+                        type="button"
+                        disabled={!!visionBusy}
+                        aria-pressed={done}
+                        aria-label={`Check in for ${v.title}`}
+                        onClick={() => void toggleVision(v)}
+                        className={cn(
+                          "grid h-7 w-7 shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-50",
+                          done ? "border-ok/50 bg-ok/20 text-ok" : "border-line-hi text-muted hover:text-text",
+                        )}
+                      >
+                        {visionBusy === v.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className={cn("truncate text-xs font-medium", done ? "text-muted" : "text-text")}>{v.title}</p>
+                        {v.why && <p className="truncate text-[11px] text-faint">{v.why}</p>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {visions.length > 4 && (
+              <p className="mt-2 text-xs text-muted">
+                <Link href="/calendar#vision" className="hover:text-text">+{visions.length - 4} more on Today&apos;s board</Link>
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       <Journal initial={today} focus={focusJournal} />
       {!obsidian && <p className="px-1 text-[12.5px] text-warn">Your journal is saved here, but it can&apos;t reach Obsidian right now. Run deploy/vault-access.sh on the server, and it catches up overnight.</p>}
@@ -174,7 +346,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
         </div>
         {thread.length < 4 && (
           <div className="flex flex-wrap gap-1.5 border-t border-line px-4 pt-3">
-            {QUICK.map((q) => (
+            {quickPrompts.map((q) => (
               <button key={q} onClick={() => void send(q)} className="hit press h-8 rounded-full border border-line px-3 text-[12.5px] text-muted hover:border-line-hi hover:text-text">
                 {q}
               </button>
@@ -193,6 +365,7 @@ export function BuddyView({ initialThread, today, week, focusJournal, profileAt,
             {chatMic.recording ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-4 w-4" />}
           </button>
           <textarea
+            ref={chatInput}
             value={chatMic.recording ? `Listening… ${chatMic.seconds}s` : text}
             readOnly={chatMic.recording}
             onChange={(e) => setText(e.target.value)}

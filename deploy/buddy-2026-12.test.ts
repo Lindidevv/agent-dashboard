@@ -69,3 +69,78 @@ test("buddy: a reply records what he says he'll do and shows its sources", async
   const { openCommitments } = await import("../lib/commitments");
   assert.ok(openCommitments(today).some((c) => c.text === "Ship the pricing page" && c.by === "2099-01-02"));
 });
+
+test("buddy and lifeContext read the Vision Board and unlocked active goals; Buddy actions can check in vision cards and launch goal planning", async () => {
+  const { writeGoals } = await import("../lib/goals");
+  const { writeVision, readVision } = await import("../lib/vision");
+  const { buddyContext } = await import("../lib/buddy");
+  const { lifeContext } = await import("../lib/life");
+  const { cleanActions } = await import("../lib/assistant");
+  const { applyAction } = await import("../lib/apply-action");
+
+  writeGoals([
+    { id: "goal-funnel", horizon: "now", title: "Funnel", next: "Launch pricing", why: "First revenue", weeklyMin: 240, done: false },
+    { id: "goal-ai-job", horizon: "short", title: "Land AI engineer role", next: "Build RAG eval benchmark", why: "Career", weeklyMin: 300, done: false },
+  ]);
+  writeVision([
+    { id: "vis-ai", title: "Top 1% AI Engineer", why: "Master systems & get hired", color: "sky", goalId: "goal-ai-job", completed: [] },
+  ]);
+
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  const { user, sources } = await buddyContext("what should I do today to reach my goals?", today);
+  globalThis.fetch = realFetch;
+
+  assert.match(user, /Top 1% AI Engineer/);
+  assert.match(user, /Build RAG eval benchmark/);
+  assert.match(user, /NOT on today's plan yet/);
+  assert.ok(sources.includes("your vision board"));
+  assert.ok(sources.includes("your active goals"));
+  assert.ok(user.length <= 36_500, `context is ${user.length} chars`);
+
+  const life = lifeContext(today);
+  assert.match(life, /Top 1% AI Engineer/);
+
+  // New Buddy actions: check_vision & plan_goal
+  const cleaned = cleanActions([
+    { type: "check_vision", visionId: "vis-ai", label: "Check in vision" },
+    { type: "plan_goal", goalId: "goal-ai-job", note: "Build RAG eval benchmark for 60 min", label: "Plan AI goal" },
+  ]);
+  assert.equal(cleaned.length, 2);
+
+  const missingVis = await applyAction(today, { type: "check_vision", visionId: "vis-missing" });
+  assert.ok("error" in missingVis && missingVis.status === 404);
+
+  const checked = await applyAction(today, { type: "check_vision", visionId: "vis-ai" });
+  assert.ok("msg" in checked);
+  assert.ok(readVision().find((v) => v.id === "vis-ai")?.completed.includes(today));
+
+  const planned = await applyAction(today, { type: "plan_goal", goalId: "goal-ai-job", note: "Build RAG eval benchmark for 60 min" });
+  assert.ok("href" in planned && planned.href?.includes("/calendar?replan="));
+  assert.ok("href" in planned && planned.href?.includes("#plan"));
+
+  // Edge cases: nonexistent goalId must fail 404 even if note is provided; unknown goalId on add_task is dropped;
+  // worst-case buddyContext stays under 36_500 chars and still retains the newest conversation turn.
+  const badPlanGoal = await applyAction(today, { type: "plan_goal", goalId: "goal-fake", note: "Do something" });
+  assert.ok("error" in badPlanGoal && badPlanGoal.status === 404);
+  const nonStringNote = await applyAction(today, { type: "plan_goal", goalId: "goal-ai-job", note: 12345 as unknown as string });
+  assert.ok("href" in nonStringNote && nonStringNote.href?.includes("Build%20RAG%20eval%20benchmark"));
+
+  const addedTask = await applyAction(today, { type: "add_task", title: "Ship Buddy check", goalId: "goal-does-not-exist" });
+  assert.ok("msg" in addedTask);
+  const { listTodos } = await import("../lib/todos");
+  assert.equal(listTodos().find((t) => t.title === "Ship Buddy check")?.goalId, undefined);
+
+  const { saveProfile } = await import("../lib/buddy");
+  const { saveStage } = await import("../lib/life");
+  saveProfile("p".repeat(5000));
+  saveStage("s".repeat(4000));
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  const heavy = await buddyContext("m".repeat(5000), today);
+  globalThis.fetch = realFetch;
+  assert.ok(heavy.user.length <= 36_500, `heavy buddyContext is ${heavy.user.length} chars`);
+  assert.match(heavy.user, /You \(\d{4}-\d{2}-\d{2}\): 15 x/, "newest conversation turn is preserved under worst-case budget");
+});

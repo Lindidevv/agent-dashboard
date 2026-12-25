@@ -8,8 +8,9 @@ import { AutopilotStrip } from "@/components/autopilot-strip";
 import { Panel, StatusPill } from "@/components/kit";
 import { DayStudio } from "@/components/day-studio";
 import { QuickBlock } from "@/components/quick-block";
+import { openGoalsList, todayGoalSteps } from "@/lib/goal-bridge";
 import { isOwner } from "@/lib/tenant";
-import { readVision } from "@/lib/vision";
+import { readVisionSafe } from "@/lib/vision";
 import { tally } from "@/lib/day-tally";
 import { NowCard, type NowItem } from "@/components/now-card";
 import { OwedGate } from "@/components/owed-gate";
@@ -94,6 +95,8 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
     const {done,total}=tally(day);
     return {day,done,total};
   });
+  const goalSteps = todayGoalSteps(t.today);
+  const openGoals = openGoalsList();
 
   // The briefing that fits the hour; "Ask Sol" asks for that one.
   const hour = Number(nowClock.slice(0, 2));
@@ -101,14 +104,14 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
 
   return (
     <div className="mx-auto max-w-3xl">
-      <DayStudio key={t.today} week={week} initial={readVision()} now={nowClock} tz={t.tz} owner={isOwner()} />
+      <DayStudio key={t.today} week={week} initial={readVisionSafe()} now={nowClock} tz={t.tz} owner={isOwner()} goals={openGoals} goalSteps={goalSteps} />
       {nowItems.length > 0 && <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />}
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
       {/* Clean, voice-first Today flow: daily planner (voice -> Google Calendar + TickTick) ->
           your timeline -> today's board. Secondary tools live quietly below. */}
       <OpenHash />
-      <PlanDay canWrite={google} ticktickConnected={ticktick} owner={isOwner()} planned={planned} initialNote={replan} />
+      <PlanDay key={replan ?? "base"} canWrite={google} ticktickConnected={ticktick} owner={isOwner()} planned={planned} initialNote={replan} goalSteps={goalSteps} />
       {isOwner() && <TaskSync />}
 
       <DayTimeline

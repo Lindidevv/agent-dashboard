@@ -4,6 +4,7 @@ import { readProfile } from "./buddy";
 
 import { moodWord, recentJournal } from "./journal";
 import { dataDir, vaultDir } from "./tenant";
+import { visionSummaryForContext } from "./vision";
 
 // Where Lind really is (v5.5, Lind: "it tells me to cold email 100 businesses when 383ks.com isn't even
 // launched"). Two things every planner shares: his stage, in his own words on the Goals page, and
@@ -54,8 +55,10 @@ function weekBlock(today: string): string {
 
 export function lifeContext(today: string): string {
   const stage = readStage().text;
+  const vision = visionSummaryForContext(today);
   return [
     `Where Lind says he is right now, in his own words. This overrides everything else here and anything you assume:\n${stage || "(He hasn't written this yet. Don't assume any business is live, has customers or has an audience: go by what's below, and say what you're unsure of.)"}`,
+    ...(vision.total ? [`His Vision Board (${vision.checked}/${vision.total} checked in today):\n${vision.text}`] : []),
     `The Buddy's notes on him (updated nightly):\n${readProfile().text.slice(0, 4000) || "(none yet)"}`,
     `What he's been saying this week (journal, and what he told the Buddy):\n${weekBlock(today) || "(nothing this week)"}`,
   ].join("\n\n");

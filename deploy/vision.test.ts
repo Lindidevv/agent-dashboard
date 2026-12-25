@@ -84,3 +84,33 @@ test("two visions at the same time share a single reminder", async () => {
     assert.equal(notices[0].title, "2 vision reminders");
   });
 });
+
+test("vision cards can link to an existing goal, clear the link, and reject unknown goal ids", async () => {
+  const { writeGoals } = await import("../lib/goals");
+  writeGoals([{ id: "goal-ai-engineer", horizon: "now", title: "Become an AI engineer", next: "Build eval suite", why: "Career", done: false }]);
+
+  const bad = await post({ ...card, goalId: "goal-does-not-exist" });
+  assert.equal(bad.status, 400);
+
+  const saved = await post({ ...card, title: "AI Engineering Career", goalId: "goal-ai-engineer" });
+  assert.equal(saved.status, 200);
+  const { items } = await saved.json();
+  const linked = items.find((x: { title: string }) => x.title === "AI Engineering Career");
+  assert.equal(linked?.goalId, "goal-ai-engineer");
+
+  // Updating another field without sending goalId preserves the existing goal link
+  const edited = await post({ ...card, id: linked.id, title: "AI Engineering Career", reminder: "08:30" });
+  assert.equal(edited.status, 200);
+  assert.equal((await edited.json()).items.find((x: { id: string }) => x.id === linked.id)?.goalId, "goal-ai-engineer");
+
+  // Another tenant cannot link to the owner's goal
+  await runAs(ana, async () => {
+    const crossTenant = await post({ ...card, title: "Cross tenant", goalId: "goal-ai-engineer" });
+    assert.equal(crossTenant.status, 400);
+  });
+
+  const cleared = await post({ ...card, id: linked.id, title: "AI Engineering Career", goalId: "" });
+  assert.equal(cleared.status, 200);
+  const afterClear = (await cleared.json()).items.find((x: { id: string }) => x.id === linked.id);
+  assert.equal(afterClear?.goalId, undefined);
+});
