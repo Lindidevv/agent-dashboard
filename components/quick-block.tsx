@@ -2,22 +2,49 @@
 
 import { Clock3, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 const clock = (minute: number) =>
   [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
 
 const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
 
-export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string; now: string; tz: string; defaultOpen?: boolean }) {
+export function QuickBlock({
+  day,
+  now,
+  tz,
+  goals = [],
+  defaultOpen = false,
+}: {
+  day: string;
+  now: string;
+  tz: string;
+  goals?: { id: string; title: string }[];
+  defaultOpen?: boolean;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(defaultOpen);
   const [title, setTitle] = useState("");
+  const [goalId, setGoalId] = useState("");
   const [start, setStart] = useState(() => {
     if (!defaultOpen) return "";
     const next = Math.ceil(minutes(now) / 5) * 5;
     return next < 1440 ? clock(next) : now;
   });
+  const startEdited = useRef(false);
+  const rootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const fold = rootRef.current?.closest("details");
+    if (!fold) return;
+    const onToggle = () => {
+      if (!fold.open || startEdited.current) return;
+      const current = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+      const next = Math.ceil(Math.max(minutes(current), minutes(now)) / 5) * 5;
+      setStart(next < 1440 ? clock(next) : current);
+    };
+    fold.addEventListener("toggle", onToggle);
+    return () => fold.removeEventListener("toggle", onToggle);
+  }, [now, tz]);
   const [length, setLength] = useState(25);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -49,7 +76,7 @@ export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string;
       const response = await fetch("/api/plan/quick", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ day, start, title, length }),
+        body: JSON.stringify({ day, start, title, length, goalId: goalId || undefined }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -59,6 +86,7 @@ export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string;
       }
       setSaved(result.warning ?? `Added ${result.block.start} to ${result.block.end} on your timeline.`);
       setTitle("");
+      setGoalId("");
       setStart(result.block.end);
       setOpen(false);
       router.refresh();
@@ -70,7 +98,7 @@ export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string;
   }
 
   return (
-    <section className="rounded-[14px] border border-line bg-white/[0.02] px-4">
+    <section ref={rootRef} className="rounded-[14px] border border-line bg-white/[0.02] px-4">
       <button type="button" aria-expanded={open} disabled={saving} onClick={toggle}
         className="group flex min-h-12 w-full items-center gap-3 py-2 text-left text-sm font-medium text-text hover:text-hud">
         <Clock3 size={17} className="text-hud" />
@@ -86,10 +114,22 @@ export function QuickBlock({ day, now, tz, defaultOpen = false }: { day: string;
               <input required maxLength={200} placeholder="Write the first draft" value={title} onChange={e => setTitle(e.target.value)}
                 className="mt-1 block h-11 w-full rounded-xl border border-line bg-black/30 px-3 text-base text-text placeholder:text-faint" />
             </label>
+            {goals.length > 0 && (
+              <label className="block text-sm text-muted">
+                Goal (optional)
+                <select value={goalId} onChange={e => setGoalId(e.target.value)}
+                  className="mt-1 block h-11 w-full rounded-xl border border-line bg-black/30 px-3 text-base text-text">
+                  <option value="">No goal linked</option>
+                  {goals.map(g => (
+                    <option key={g.id} value={g.id}>{g.title}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="flex flex-wrap items-end gap-3">
               <label className="text-sm text-muted">
                 Start time
-                <input aria-label="Start time" required type="time" value={start} onChange={e => { resetError(); setStart(e.target.value); }}
+                <input aria-label="Start time" required type="time" value={start} onChange={e => { startEdited.current = true; resetError(); setStart(e.target.value); }}
                   className="mt-1 block h-11 rounded-xl border border-line bg-black/30 px-3 text-base text-text [color-scheme:dark]" />
               </label>
               <fieldset className="min-w-0 grow">

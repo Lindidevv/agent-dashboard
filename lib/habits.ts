@@ -128,6 +128,14 @@ export function habitsFor(day: string): HabitDay[] {
     });
 }
 
+// Fast O(1)-file check for daily consistency aggregation without computing 400-day streaks per habit.
+export function hasDoneHabit(day: string, habits?: Habit[]): boolean {
+  const list = habits ?? listHabits();
+  if (!list.length) return false;
+  const log = readDay(day);
+  return list.some((h) => scheduledOn(h, day) && (log[h.id] ?? 0) >= h.target);
+}
+
 // One tap: + adds a step, − takes one back; `value` sets it outright. Kept between 0 and 3× the target.
 export function logHabit(id: string, day: string, change: { delta?: number; value?: number }): HabitDay | null {
   if (!DAY.test(day)) return null;

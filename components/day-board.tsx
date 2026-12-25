@@ -193,7 +193,7 @@ export function DayBoard({ initial }: { initial: Board }) {
     <section aria-label="Habits, tasks and goals" className="mt-6">
       <div className="mb-3 flex items-end justify-between gap-3 px-1">
         <div>
-          <h2 className="text-xl font-semibold tracking-[-0.02em]">{b.day === b.today ? "Today" : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short" }).format(new Date(`${b.day}T12:00:00Z`))}</h2>
+          <h2 className="text-xl font-semibold tracking-[-0.02em]">{b.day === b.today ? "Habits & checklist" : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short" }).format(new Date(`${b.day}T12:00:00Z`))}</h2>
           <p className="tnum text-xs text-muted">
             {list.length ? `${dayDone} of ${list.length} done` : "Nothing yet"}
             {b.habits.length ? ` · ${b.habits.filter((h) => h.done).length}/${b.habits.length} habits` : ""}

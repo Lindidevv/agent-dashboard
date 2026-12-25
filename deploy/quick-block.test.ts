@@ -45,3 +45,34 @@ test("simultaneous bookings cannot overlap or use past time, but adjacent blocks
     assert.equal((await quick("23:55")).status, 400);
   });
 });
+
+test("quick block links to a valid goal and rejects unknown or done goals", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-05T23:10:00Z") });
+  const { writeGoals } = await import("../lib/goals");
+  await runAs(member, async () => {
+    writeGoals([
+      { id: "goal-ml", horizon: "now", title: "Build ML systems", next: "Train eval", why: "AI career", done: false },
+      { id: "goal-old", horizon: "short", title: "Old finished goal", next: "", why: "", done: true },
+    ]);
+
+    const bad = await POST(new Request("http://localhost/api/plan/quick", {
+      method: "POST",
+      body: JSON.stringify({ day, start: "10:30", length: 30, title: "Study transformers", goalId: "goal-missing" }),
+    }));
+    assert.equal(bad.status, 400);
+
+    const doneGoal = await POST(new Request("http://localhost/api/plan/quick", {
+      method: "POST",
+      body: JSON.stringify({ day, start: "10:30", length: 30, title: "Study transformers", goalId: "goal-old" }),
+    }));
+    assert.equal(doneGoal.status, 400);
+
+    const ok = await POST(new Request("http://localhost/api/plan/quick", {
+      method: "POST",
+      body: JSON.stringify({ day, start: "10:30", length: 30, title: "Study transformers", goalId: "goal-ml" }),
+    }));
+    assert.equal(ok.status, 201);
+    const { block } = await ok.json();
+    assert.equal(block.goalId, "goal-ml");
+  });
+});

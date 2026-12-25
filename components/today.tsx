@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { EventDraft, PlanBlock } from "@/lib/calendar";
 import type { Capture } from "@/lib/capture";
+import type { CarryOverTask } from "@/lib/daily-ritual";
 import type { GoalStep } from "@/lib/goal-bridge";
 import type { Task, TaskDraft } from "@/lib/ticktick";
 import { cn } from "@/lib/utils";
@@ -105,6 +106,7 @@ export function PlanDay({
   planned,
   initialNote,
   goalSteps = [],
+  carryOver = [],
 }: {
   canWrite: boolean;
   ticktickConnected?: boolean;
@@ -112,6 +114,7 @@ export function PlanDay({
   planned: number;
   initialNote?: string;
   goalSteps?: GoalStep[];
+  carryOver?: CarryOverTask[];
 }) {
   const router = useRouter();
   const [note, setNote] = useState(initialNote ?? "");
@@ -270,12 +273,16 @@ export function PlanDay({
       setReview((rows) => rows.map((r) => r.index === index ? { ...r, include: false } : r));
     }
   };
+  const noteLines = new Set(
+    note
+      .split(/\r?\n/)
+      .map((l) => l.trim().toLowerCase())
+      .filter(Boolean),
+  );
   const appendGoalStep = (line: string) => {
-    setNote((prev) => {
-      const existing = prev.toLowerCase();
-      if (existing.includes(line.toLowerCase())) return prev;
-      return [prev.trim(), line].filter(Boolean).join("\n");
-    });
+    const norm = line.trim().toLowerCase();
+    if (!norm || noteLines.has(norm)) return;
+    setNote((prev) => [prev.trim(), line.trim()].filter(Boolean).join("\n"));
     setReceived(true);
   };
 
@@ -637,6 +644,62 @@ export function PlanDay({
                 </ul>
               </div>
             )}
+            {carryOver.length > 0 && (() => {
+              const allAdded = carryOver.every((t) => noteLines.has(t.stepLine.trim().toLowerCase()));
+              return (
+                <div className="border-t border-line pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <p className="font-medium text-text">
+                      Unfinished from earlier ({carryOver.length})
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!!busy || voice.busy || allAdded}
+                      onClick={() => {
+                        const seen = new Set(noteLines);
+                        const additions: string[] = [];
+                        for (const t of carryOver) {
+                          const norm = t.stepLine.trim().toLowerCase();
+                          if (!seen.has(norm)) {
+                            seen.add(norm);
+                            additions.push(t.stepLine.trim());
+                          }
+                        }
+                        if (!additions.length) return;
+                        setNote((prev) => [prev.trim(), ...additions].filter(Boolean).join("\n"));
+                        setReceived(true);
+                      }}
+                      className="press rounded-full border border-warn/40 px-2.5 py-0.5 text-[11px] font-medium text-warn hover:bg-warn/10 disabled:opacity-45"
+                    >
+                      {allAdded ? "All in plan" : "+ Carry all into today"}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {carryOver.map((t) => {
+                      const added = noteLines.has(t.stepLine.trim().toLowerCase());
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          disabled={!!busy || voice.busy || added}
+                          onClick={() => appendGoalStep(t.stepLine)}
+                          className={cn(
+                            "press inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                            added
+                              ? "border-ok/35 bg-ok/10 text-ok"
+                              : "border-line bg-bg/50 text-text hover:border-warn/50",
+                          )}
+                        >
+                          {added ? <Check className="h-3 w-3 shrink-0" /> : <Plus className="h-3 w-3 shrink-0 text-warn" />}
+                          <span className="max-w-[210px] truncate">{t.title}</span>
+                          <span className="tnum font-mono text-[10.5px] text-faint">{t.estimateMin}m</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"

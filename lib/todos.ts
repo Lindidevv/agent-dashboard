@@ -422,17 +422,33 @@ export function acknowledgeTaskDeletion(taskId: string) {
 }
 
 // Apply one reviewed list atomically within the task store. Do not change an existing task's
-// deadline, estimate or status. The caller uses the returned IDs for every scheduled session.
+// deadline, estimate or status. Adopts matching open overdue tasks onto `day` without duplicating.
+// The caller uses the returned IDs for every scheduled session.
 export function ensureDayTodos(day: string, items: { key: string; title: string; minutes: number; quote: string; notes?: string; priority?: Priority; deadline?: string; goalId?: string | null }[], keyOf: (s: string) => string) {
   return withLock("todos", () => {
     const all = listTodos();
-    const found = new Map(all.filter((x) => !x.done && x.day === day).map((x) => [keyOf(x.title), x]));
+    const stripLead = (k: string) => k.replace(/^work on\s+/i, "").trim();
+    // Prefer an exact today task over an earlier overdue task when keys collide.
+    const found = new Map<string, Todo>();
+    const ordered = all
+      .filter((x) => !x.done && x.day <= day)
+      .sort((a, b) => (a.day === day ? -1 : b.day === day ? 1 : b.day.localeCompare(a.day)));
+    for (const x of ordered) {
+      const k = keyOf(x.title);
+      if (!found.has(k)) found.set(k, x);
+    }
     const at = new Date().toISOString();
     let added = 0;
     let touched = false;
     const tasks = items.map((i) => {
-      const prior = found.get(i.key);
+      const altKey = stripLead(i.key);
+      const prior = found.get(i.key) ?? (altKey && altKey !== i.key ? found.get(altKey) : undefined);
       if (prior) {
+        if (prior.day < day) {
+          prior.day = day;
+          prior.updatedAt = at;
+          touched = true;
+        }
         if (i.goalId !== undefined) {
           const nextGoalId = i.goalId ?? undefined;
           if (prior.goalId !== nextGoalId) {

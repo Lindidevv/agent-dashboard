@@ -8,8 +8,10 @@ import { AutopilotStrip } from "@/components/autopilot-strip";
 import { Panel, StatusPill } from "@/components/kit";
 import { DayStudio } from "@/components/day-studio";
 import { QuickBlock } from "@/components/quick-block";
+import { dailyRitual } from "@/lib/daily-ritual";
 import { openGoalsList, todayGoalSteps } from "@/lib/goal-bridge";
-import { isOwner } from "@/lib/tenant";
+import { readGoals } from "@/lib/goals";
+import { isOwner, userTz } from "@/lib/tenant";
 import { readVisionSafe } from "@/lib/vision";
 import { tally } from "@/lib/day-tally";
 import { NowCard, type NowItem } from "@/components/now-card";
@@ -22,7 +24,7 @@ import { TodoBoard } from "@/components/todo-board";
 import { briefPending, readBrief, readChat, type BriefSlot } from "@/lib/assistant";
 import { autopilotEnabled, readAutopilot } from "@/lib/autopilot";
 import { board } from "@/lib/day-board";
-import { addDays, calendarConnected, type CalEvent } from "@/lib/calendar";
+import { addDays, calendarConnected, dayString, type CalEvent } from "@/lib/calendar";
 import { owed } from "@/lib/accountability";
 import { activeBlocks, planStats, readPlan } from "@/lib/plan-store";
 import { freeSlots, today } from "@/lib/planner";
@@ -97,6 +99,9 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
   });
   const goalSteps = todayGoalSteps(t.today);
   const openGoals = openGoalsList();
+  const ritual = dailyRitual(t.today, t.tz);
+  const visionDay = dayString(userTz());
+  const goalTitleById = Object.fromEntries(readGoals().map((g) => [g.id, g.title]));
 
   // The briefing that fits the hour; "Ask Sol" asks for that one.
   const hour = Number(nowClock.slice(0, 2));
@@ -104,14 +109,14 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
 
   return (
     <div className="mx-auto max-w-3xl">
-      <DayStudio key={t.today} week={week} initial={readVisionSafe()} now={nowClock} tz={t.tz} owner={isOwner()} goals={openGoals} goalSteps={goalSteps} />
+      <DayStudio key={t.today} week={week} initial={readVisionSafe()} now={nowClock} tz={t.tz} visionDay={visionDay} owner={isOwner()} goals={openGoals} goalSteps={goalSteps} ritual={ritual} />
       {nowItems.length > 0 && <NowCard items={nowItems} dayStart={zoned(t.today, dayStart, t.tz)} dayEnd={zoned(t.today, dayEnd, t.tz)} freeMin={freeMin} tz={t.tz} />}
       {t.errors.length > 0 && <p className="mb-4 rounded-2xl border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">{t.errors.join(" ")}</p>}
 
       {/* Clean, voice-first Today flow: daily planner (voice -> Google Calendar + TickTick) ->
           your timeline -> today's board. Secondary tools live quietly below. */}
       <OpenHash />
-      <PlanDay key={replan ?? "base"} canWrite={google} ticktickConnected={ticktick} owner={isOwner()} planned={planned} initialNote={replan} goalSteps={goalSteps} />
+      <PlanDay key={replan ?? "base"} canWrite={google} ticktickConnected={ticktick} owner={isOwner()} planned={planned} initialNote={replan} goalSteps={goalSteps} carryOver={ritual.carryOver} />
       {isOwner() && <TaskSync />}
 
       <DayTimeline
@@ -121,6 +126,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
         blocks={blocks}
         events={schedule.map((e) => ({ id: `${e.id}-${e.calendar}`, title: e.title, start: e.start, end: e.end, allDay: e.allDay, link: e.link, location: e.location, calendar: e.calendar, color: e.color }))}
         tasks={Object.fromEntries(listTodos().map((x) => [x.id, { title: x.title, done: x.done }]))}
+        goals={goalTitleById}
         unplanned={unplanned}
         leftMin={leftMin}
         freeMin={freeMin}
@@ -132,7 +138,7 @@ async function TodayPage({ searchParams }: { searchParams: Promise<{ task?: stri
 
       <div className="mt-10 flex flex-col gap-1 border-t border-line pt-4">
         <Fold id="quick-block" label="Block one time slot manually">
-          <QuickBlock day={t.today} now={nowClock} tz={t.tz} defaultOpen />
+          <QuickBlock day={t.today} now={nowClock} tz={t.tz} goals={openGoals} defaultOpen />
         </Fold>
         <Fold id="say" label="Quick capture (goals, habits, or events)">
           <SayIt />

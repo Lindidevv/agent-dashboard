@@ -71,6 +71,12 @@
   --color-warn: #e4b861;
   --color-bad: #d97568;
 
+  /* Vision board earth-tone pigments */
+  --color-vision-peach: #e5a373;
+  --color-vision-mint: #95c99d;
+  --color-vision-sky: #8bbad0;
+  --color-vision-lilac: #c9b3d6;
+
   --font-display: var(--font-literata), Georgia, "Times New Roman", serif;
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-dm-mono), ui-monospace, monospace;

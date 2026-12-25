@@ -1,4 +1,5 @@
 import { agenda, calendarConnected, mirrorBlock } from "@/lib/calendar";
+import { goalById } from "@/lib/goals";
 import { guarded } from "@/lib/guard";
 import { activeBlocks, readPlan, reserveFocus } from "@/lib/plan-store";
 import { freePlanningSlots, minuteOf, timesOf, toHHMM } from "@/lib/planner-schedule";
@@ -12,6 +13,17 @@ export const POST = guarded(async (request) => {
       !Number.isInteger(length) || length < 10 || length > 240 || at + length > 1439) {
     return Response.json({ error: "Enter a title and a time that fits today." }, { status: 400 });
   }
+  let goalId: string | undefined;
+  if (data?.goalId !== undefined && data?.goalId !== null && data?.goalId !== "") {
+    if (typeof data.goalId !== "string") {
+      return Response.json({ error: "Choose an active goal or leave it unlinked." }, { status: 400 });
+    }
+    const g = goalById(data.goalId.trim());
+    if (!g || g.done) {
+      return Response.json({ error: "Choose an active goal or leave it unlinked." }, { status: 400 });
+    }
+    goalId = g.id;
+  }
 
   const schedule = await agenda(1, { strict: true }).catch(() => null);
   if (!schedule || schedule.skipped?.length) {
@@ -24,7 +36,7 @@ export const POST = guarded(async (request) => {
   now.setUTCSeconds(0, 0);
   const slots = freePlanningSlots(schedule, now, [], "00:00", "23:59", true);
   const fits = slots.some(slot => slot.start <= at && at + length <= slot.end);
-  const block = fits && reserveFocus(day, { start, length, title });
+  const block = fits && reserveFocus(day, { start, length, title, goalId });
   if (!block) {
     const occupied = activeBlocks(readPlan(day)).map(timesOf);
     const next = freePlanningSlots(schedule, now, occupied, "00:00", "23:59", true)

@@ -96,8 +96,21 @@ const busyWindows = (cal: CalendarContext, current: DayPlan | null, now: Date) =
     && (!e.planned || Date.parse(e.start) <= now.getTime() && Date.parse(e.end) > now.getTime()))
     .map((e) => namedWindow(e.title, clockOn(e.start, cal.today, cal.tz), clockOn(e.end, cal.today, cal.tz, true))),
 ];
-const linkedTask = (item: DayItem, todos: Todo[], day: string) => item.kind === "task"
-  ? todos.find((t) => !t.done && t.day === day && dayItemKey(t.title) === dayItemKey(item.title)) : undefined;
+const linkedTask = (item: DayItem, todos: Todo[], day: string) => {
+  if (item.kind !== "task") return undefined;
+  const key = dayItemKey(item.title);
+  const alt = key.replace(/^work on\s+/i, "").trim();
+  const matches = (t: Todo) => {
+    const tk = dayItemKey(t.title);
+    return tk === key || (alt !== "" && alt !== key && tk === alt);
+  };
+  return (
+    todos.find((t) => !t.done && t.day === day && matches(t)) ??
+    todos
+      .filter((t) => !t.done && t.day < day && matches(t))
+      .sort((a, b) => b.day.localeCompare(a.day))[0]
+  );
+};
 function itemDeadline(item: DayItem, task: Todo | undefined, day: string) {
   const due = task?.due;
   return due?.startsWith(day + "T") && Number.isFinite(minuteOf(due.slice(11)))

@@ -9,7 +9,7 @@ import type { BuddyTurn } from "@/lib/buddy";
 import type { GoalStep } from "@/lib/goal-bridge";
 import type { JournalDay, JournalEntry } from "@/lib/journal";
 import { cn } from "@/lib/utils";
-import type { Vision } from "@/lib/vision";
+import { formatCountdown, visionDaysLeft, type Vision } from "@/lib/vision-helpers";
 import { Md } from "./md";
 import { Orb } from "./orb";
 import { audioFilename, useRecorder } from "./use-recorder";
@@ -174,7 +174,7 @@ export function BuddyView({
   return (
     <div className="flex flex-col gap-6">
       <header className="panel brackets relative overflow-hidden px-5 pt-6 pb-5">
-        <div className="pointer-events-none absolute -top-24 left-1/2 h-72 w-[36rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(167,139,250,0.28),transparent)] blur-2xl" aria-hidden />
+        <div className="pointer-events-none absolute -top-24 left-1/2 h-72 w-[36rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,var(--color-hud-dim),transparent)] blur-2xl" aria-hidden />
         <div className="relative flex flex-wrap items-center gap-5">
           <div className="relative h-24 w-24 shrink-0">
             <Orb className="h-full w-full" state={orbState} />
@@ -245,11 +245,6 @@ export function BuddyView({
                 })}
               </ul>
             )}
-            {visions.length > 4 && (
-              <p className="mt-2 text-xs text-muted">
-                <Link href="/calendar#vision" className="hover:text-text">+{visions.length - 4} more on Today&apos;s board</Link>
-              </p>
-            )}
           </div>
 
           <div className="min-w-0">
@@ -264,8 +259,12 @@ export function BuddyView({
               <p className="mt-2 text-xs text-muted">Pin what you&apos;re working toward on <Link href="/calendar#vision" className="underline">Today&apos;s vision board</Link>.</p>
             ) : (
               <ul className="mt-2.5 space-y-1.5">
-                {visions.slice(0, 4).map((v) => {
+                {[...visions]
+                  .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
+                  .slice(0, 4)
+                  .map((v) => {
                   const done = v.completed.includes(activeDay);
+                  const countdown = formatCountdown(visionDaysLeft(v.targetDate, activeDay));
                   return (
                     <li key={v.id} className="flex items-center gap-2.5 rounded-[12px] border border-line bg-black/20 px-2.5 py-2">
                       <button
@@ -282,8 +281,12 @@ export function BuddyView({
                         {visionBusy === v.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className={cn("truncate text-xs font-medium", done ? "text-muted" : "text-text")}>{v.title}</p>
-                        {v.why && <p className="truncate text-[11px] text-faint">{v.why}</p>}
+                        <div className="flex items-center gap-1.5">
+                          <p className={cn("truncate text-xs font-medium", done ? "text-muted" : "text-text")}>{v.title}</p>
+                          {v.pinned && <span className="shrink-0 text-[10px] font-medium text-accent">North Star</span>}
+                          {countdown && <span className="tnum ml-auto shrink-0 font-mono text-[10px] text-faint">{countdown}</span>}
+                        </div>
+                        {(v.target || v.why) && <p className="truncate text-[11px] text-faint">{v.target || v.why}</p>}
                       </div>
                     </li>
                   );
@@ -307,7 +310,7 @@ export function BuddyView({
           {thread.length === 0 && <p className="text-[14px] text-muted">Start anywhere — how today went, a goal that's stuck, or what to do next.</p>}
           {thread.map((t, i) => (
             <div key={`${t.at}-${i}`} className={cn("msg-in max-w-[88%]", t.role === "lind" ? "self-end" : "self-start")}>
-              <div className={cn("rounded-[16px] px-3.5 py-2.5 text-[14.5px] leading-relaxed", t.role === "lind" ? "rounded-br-md bg-white/[0.08]" : "rounded-bl-md border border-[rgba(167,139,250,0.25)] bg-[rgba(167,139,250,0.06)]")}>
+              <div className={cn("rounded-[16px] px-3.5 py-2.5 text-[14.5px] leading-relaxed", t.role === "lind" ? "rounded-br-md bg-white/[0.08]" : "rounded-bl-md border border-hud/25 bg-hud/[0.06]")}>
                 {t.role === "lind" ? (
                   <span className="whitespace-pre-wrap">
                     {t.voice && <Mic className="mr-1 inline h-3 w-3 text-faint" aria-label="spoken" />}

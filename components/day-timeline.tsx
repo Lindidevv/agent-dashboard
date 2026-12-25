@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, CalendarClock, Check, Crosshair, LoaderCircle, MapPin, Play, Sparkles } from "lucide-react";
+import { ArrowUpRight, CalendarClock, Check, Crosshair, LoaderCircle, MapPin, Play, RotateCcw, Sparkles, Target } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -25,6 +25,7 @@ export function DayTimeline({
   blocks,
   events,
   tasks,
+  goals = {},
   unplanned,
   leftMin,
   freeMin,
@@ -37,6 +38,7 @@ export function DayTimeline({
   blocks: StoredBlock[];
   events: TimelineEvent[];
   tasks: Record<string, Task>;
+  goals?: Record<string, string>;
   unplanned: number;
   leftMin: number;
   freeMin: number;
@@ -56,11 +58,15 @@ export function DayTimeline({
   const nowAt = rows.findIndex((r) => r.at > now);
   const done = blocks.filter((b) => b.status === "done").length;
 
-  async function act(id: string, action: BlockAction, completeTask = false) {
+  async function act(id: string, action: BlockAction, completeTask = false, reopenTask = false) {
     setBusy(`${id}:${action}`);
     setNote(null);
     try {
-      const res = await fetch("/api/plan/blocks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ day, id, action, completeTask }) });
+      const res = await fetch("/api/plan/blocks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day, id, action, completeTask, reopenTask }),
+      });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error ?? `error ${res.status}`);
       if (body?.warning) setNote({ text: body.warning, bad: true });
@@ -137,7 +143,15 @@ export function DayTimeline({
               {r.kind === "event" ? (
                 <EventRow r={r} past={r.end <= now} live={r.at <= now && r.end > now} />
               ) : (
-                <BlockRow b={r.b} task={r.b.taskId ? tasks[r.b.taskId] : undefined} live={r.b.status === "running"} past={r.end <= now} busy={busy} act={act} />
+                <BlockRow
+                  b={r.b}
+                  task={r.b.taskId ? tasks[r.b.taskId] : undefined}
+                  goalTitle={r.b.goalId ? goals[r.b.goalId] : undefined}
+                  live={r.b.status === "running"}
+                  past={r.end <= now}
+                  busy={busy}
+                  act={act}
+                />
               )}
             </li>
           ))}
@@ -194,20 +208,47 @@ function EventRow({ r, past, live }: { r: Extract<Row, { kind: "event" }>; past:
   );
 }
 
-function BlockRow({ b, task, live, past, busy, act }: { b: StoredBlock; task?: Task; live: boolean; past: boolean; busy: string; act: (id: string, a: BlockAction, completeTask?: boolean) => void }) {
+function BlockRow({
+  b,
+  task,
+  goalTitle,
+  live,
+  past,
+  busy,
+  act,
+}: {
+  b: StoredBlock;
+  task?: Task;
+  goalTitle?: string;
+  live: boolean;
+  past: boolean;
+  busy: string;
+  act: (id: string, a: BlockAction, completeTask?: boolean, reopenTask?: boolean) => void;
+}) {
   const finished = b.status === "done" || task?.done;
   const missed = past && !finished && !live;
-  // The one tap that matters: tick the task (or end the block) — Start only before it's begun.
+  // Unlinked blocks can be ticked directly at any time; linked planned blocks start first so worked sessions
+  // stay honest without silently vanishing via isClosedReservation. Undo reopens both block and linked task.
   const tick = () => act(b.id, "done", !!task && !task.done);
   const ticking = busy === `${b.id}:done`;
+  const canDirectDone = !task || b.status !== "planned" || past;
   return (
-    <div className={cn("flex min-h-14 items-start gap-3 px-4 py-3", finished && "opacity-55", live && "bg-hud/[0.06]")}>
+    <div className={cn("flex min-h-14 items-start gap-3 px-4 py-3", finished && "opacity-60", live && "bg-hud/[0.06]")}>
       <Time at={b.start} end={b.end} live={live} />
       <span className={cn("mt-0.5 h-9 w-[3px] shrink-0 rounded-full", KIND_STYLE[b.kind].bar)} aria-hidden />
       <span className="min-w-0 flex-1">
         <span className={cn("block text-[15px] leading-snug text-pretty", finished && "text-muted line-through")}>{b.title}</span>
-        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
+        <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
           <span className={cn("shrink-0", KIND_STYLE[b.kind].text)}>{live ? "Now" : missed ? "Missed" : KIND_STYLE[b.kind].label}</span>
+          {b.goalId && goalTitle && (
+            <Link
+              href={`/goals/${b.goalId}`}
+              className="inline-flex min-w-0 items-center gap-1 text-hud underline-offset-4 hover:underline"
+            >
+              <Target className="h-3 w-3 shrink-0" aria-hidden />
+              <span className="truncate">{goalTitle}</span>
+            </Link>
+          )}
           {task && task.title.trim().toLowerCase() !== b.title.trim().toLowerCase() && (
             <>
               <span className="text-faint" aria-hidden>·</span>
@@ -216,7 +257,7 @@ function BlockRow({ b, task, live, past, busy, act }: { b: StoredBlock; task?: T
           )}
         </span>
       </span>
-      {!finished && (
+      {!finished ? (
         <span className="flex shrink-0 items-center gap-0.5 self-center">
           {b.kind !== "break" && (
             <Link href={`/focus?block=${encodeURIComponent(b.id)}`} aria-label={`Focus on ${b.title}`} title="Focus" className="hit grid h-9 w-9 place-items-center rounded-full text-faint transition-colors hover:bg-white/5 hover:text-hermes">
@@ -228,17 +269,24 @@ function BlockRow({ b, task, live, past, busy, act }: { b: StoredBlock; task?: T
               <CalendarClock className="h-4 w-4" />
             </Icon>
           )}
-          {b.status === "planned" && !past ? (
+          {b.status === "planned" && !past && (
             <Icon label={`Start ${b.title}`} onClick={() => act(b.id, "start")} busy={busy === `${b.id}:start`}>
               <Play className="h-4 w-4" />
             </Icon>
-          ) : (
+          )}
+          {canDirectDone && (
             <Icon label={task ? `Done: ${task.title}` : `Finish ${b.title}`} onClick={tick} busy={ticking} tone="ok">
               <Check className="h-4 w-4" />
             </Icon>
           )}
         </span>
-      )}
+      ) : b.status === "done" ? (
+        <span className="flex shrink-0 items-center self-center">
+          <Icon label={`Undo ${b.title}`} onClick={() => act(b.id, "planned", false, !!task?.done)} busy={busy === `${b.id}:planned`}>
+            <RotateCcw className="h-3.5 w-3.5" />
+          </Icon>
+        </span>
+      ) : null}
     </div>
   );
 }

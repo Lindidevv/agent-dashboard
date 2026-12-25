@@ -4,18 +4,9 @@ import { randomUUID } from "node:crypto";
 import { withLock } from "./file-lock";
 import { readGoals } from "./goals";
 import { dataDir } from "./tenant";
+import { colors, formatCountdown, isValidDay, visionDaysLeft, visionStreak, type Vision, type VisionColor } from "./vision-helpers";
 
-export const colors = ["peach", "mint", "sky", "lilac"] as const;
-export type Vision = {
-  id: string;
-  title: string;
-  why: string;
-  color: (typeof colors)[number];
-  goalId?: string;
-  reminder?: string;
-  createdDay?: string;
-  completed: string[];
-};
+export { colors, type Vision, type VisionColor };
 
 const file = () => path.join(dataDir(), "vision.json");
 
@@ -35,7 +26,11 @@ export function readVisionSafe(): Vision[] {
     return readVision().map((v) => ({
       ...v,
       why: typeof v.why === "string" ? v.why : "",
-      completed: Array.isArray(v.completed) ? v.completed : [],
+      target: typeof v.target === "string" && v.target.trim() ? v.target.trim() : undefined,
+      targetDate: typeof v.targetDate === "string" && isValidDay(v.targetDate) ? v.targetDate : undefined,
+      pinned: v.pinned === true || undefined,
+      color: colors.includes(v.color) ? v.color : "peach",
+      completed: Array.isArray(v.completed) ? v.completed.filter((d): d is string => typeof d === "string") : [],
     }));
   } catch {
     return [];
@@ -55,11 +50,16 @@ export function visionSummaryForContext(today: string): { text: string; checked:
     const done = v.completed.includes(today);
     if (done) checked++;
     const goalTitle = v.goalId ? goals.get(v.goalId) : undefined;
+    const streak = visionStreak(v.completed, today);
+    const countdown = formatCountdown(visionDaysLeft(v.targetDate, today));
     return [
-      `- [${v.id}] ${v.title}`,
+      `- [${v.id}]${v.pinned ? " [NORTH STAR]" : ""} ${v.title}`,
+      v.target ? `target: ${v.target}` : "",
+      v.targetDate ? `target date ${v.targetDate}${countdown ? ` (${countdown})` : ""}` : "",
       v.why ? `why: ${v.why}` : "",
       goalTitle ? `linked goal: ${goalTitle} (${v.goalId})` : "",
       v.reminder ? `reminder ${v.reminder}` : "",
+      streak > 1 ? `${streak}-day streak` : "",
       done ? "checked in today" : "not checked in yet",
     ].filter(Boolean).join(" | ");
   });

@@ -176,6 +176,67 @@
   color: var(--ink, var(--color-text));
 }
 
+.vision-spotlight {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 1px solid color-mix(in oklab, var(--ink, var(--color-accent)), var(--color-line-hi) 68%);
+  background:
+    radial-gradient(520px 260px at 92% 8%, color-mix(in oklab, var(--ink, var(--color-accent)), transparent 82%), transparent 68%),
+    radial-gradient(420px 220px at 8% 100%, var(--color-moss-deep), transparent 65%),
+    linear-gradient(155deg, var(--color-canopy) 0%, var(--color-bg-raised) 62%, var(--color-canopy-warm) 100%);
+  box-shadow: 0 1px 0 var(--color-rim) inset;
+  transition:
+    border-color 280ms var(--ease-calm),
+    box-shadow 360ms var(--ease-calm);
+}
+.vision-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--color-line);
+  background:
+    radial-gradient(280px 150px at 96% 0%, color-mix(in oklab, var(--ink, var(--color-hud)), transparent 88%), transparent 70%),
+    linear-gradient(180deg, var(--color-panel-top) 0%, var(--color-panel-bottom) 100%),
+    color-mix(in oklab, var(--color-bg-raised), transparent 8%);
+  box-shadow: 0 1px 0 var(--color-rim-soft) inset;
+  transition:
+    border-color 260ms var(--ease-calm),
+    background-color 260ms var(--ease-calm),
+    transform 300ms var(--ease-calm);
+}
+.vision-card:hover {
+  border-color: color-mix(in oklab, var(--ink, var(--color-hud)), var(--color-line-hi) 62%);
+}
+.vision-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-bar-track);
+  transition:
+    background-color 240ms var(--ease-calm),
+    transform 240ms var(--ease-calm);
+}
+.vision-dot[data-done="true"] {
+  background: var(--ink, var(--color-hud));
+}
+.vision-progress-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-bar-track);
+}
+.vision-progress-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ink, var(--color-hud));
+  transform-origin: left;
+  transition: transform 700ms var(--ease-calm);
+}
+
 .vision-check {
   width: 44px;
   height: 44px;
@@ -224,7 +285,7 @@
   color: var(--color-muted);
   min-width: 0;
 }
-.vision-form :is(input, textarea, select) {
+.vision-form :is(input:not([type="checkbox"]), textarea, select) {
   background: var(--color-bg);
   color: var(--color-text);
   border: 1px solid var(--color-line-hi);
@@ -322,6 +383,14 @@
 @media (prefers-reduced-motion: reduce) {
   .dawn-cover *,
   .studio *,
+  .vision-spotlight,
+  .vision-spotlight *,
+  .vision-card,
+  .vision-card *,
+  .vision-dot,
+  .vision-progress-fill,
+  .vision-check,
+  .vision-check svg,
   .dawn-action,
   .dawn-tool {
     animation: none !important;

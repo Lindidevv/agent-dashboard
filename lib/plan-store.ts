@@ -387,7 +387,7 @@ export function addBlock(day: string, b: { start: string; length: number; title:
 }
 
 // Check and reserve in one critical section, even when two tabs book the same gap.
-export function reserveFocus(day: string, block: { title: string; start: string; length: number }) {
+export function reserveFocus(day: string, block: { title: string; start: string; length: number; goalId?: string }) {
   return withLock("plans", () => {
     const current = readPlan(day);
     if (!current && fs.existsSync(dayFile(day))) throw new Error("Could not read the plan.");

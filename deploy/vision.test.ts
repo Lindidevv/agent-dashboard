@@ -114,3 +114,84 @@ test("vision cards can link to an existing goal, clear the link, and reject unkn
   const afterClear = (await cleared.json()).items.find((x: { id: string }) => x.id === linked.id);
   assert.equal(afterClear?.goalId, undefined);
 });
+
+test("vision cards support concrete target, targetDate, North Star pinning, and streak/countdown helpers", async () => {
+  const { visionStreak, visionDaysLeft, visionTrail, pickNorthStar } = await import("../lib/vision-helpers");
+  const { visionSummaryForContext } = await import("../lib/vision");
+
+  // Reject invalid targetDate or overly long target
+  assert.equal((await post({ ...card, title: "Bad date", targetDate: "2027-99-99" })).status, 400);
+  assert.equal((await post({ ...card, title: "Too long", target: "x".repeat(141) })).status, 400);
+
+  // Save a pinned North Star vision with target + targetDate
+  const r1 = await post({
+    ...card,
+    title: "Become an AI Engineer",
+    target: "Ship 3 production AI systems + pass 5 mock interviews",
+    targetDate: "2027-06-01",
+    pinned: true,
+  });
+  assert.equal(r1.status, 200);
+  const items1 = (await r1.json()).items;
+  const v1 = items1.find((x: { title: string }) => x.title === "Become an AI Engineer");
+  assert.equal(v1.target, "Ship 3 production AI systems + pass 5 mock interviews");
+  assert.equal(v1.targetDate, "2027-06-01");
+  assert.equal(v1.pinned, true);
+
+  // Pinning a second vision automatically unpins the first so there is one clear North Star
+  const r2 = await post({ ...card, title: "Run a 10K", target: "Sub 50 minutes", targetDate: "2027-03-15", pinned: true });
+  assert.equal(r2.status, 200);
+  const items2 = (await r2.json()).items;
+  assert.equal(items2.find((x: { id: string }) => x.id === v1.id)?.pinned, undefined);
+  const v2 = items2.find((x: { title: string }) => x.title === "Run a 10K");
+  assert.equal(v2.pinned, true);
+
+  // Dedicated action: "pin" toggles North Star cleanly
+  const pin1 = await post({ action: "pin", id: v1.id, pinned: true });
+  assert.equal(pin1.status, 200);
+  const items3 = (await pin1.json()).items;
+  assert.equal(items3.find((x: { id: string }) => x.id === v1.id)?.pinned, true);
+  assert.equal(items3.find((x: { id: string }) => x.id === v2.id)?.pinned, undefined);
+
+  // Partial save without target/targetDate/pinned preserves existing values; empty string clears
+  const partial = await post({ ...card, id: v1.id, title: "Become an AI Engineer" });
+  assert.equal(partial.status, 200);
+  const afterPartial = (await partial.json()).items.find((x: { id: string }) => x.id === v1.id);
+  assert.equal(afterPartial.target, "Ship 3 production AI systems + pass 5 mock interviews");
+  assert.equal(afterPartial.targetDate, "2027-06-01");
+  assert.equal(afterPartial.pinned, true);
+
+  const cleared = await post({ ...card, id: v1.id, title: "Become an AI Engineer", target: "", targetDate: "" });
+  assert.equal(cleared.status, 200);
+  const afterCleared = (await cleared.json()).items.find((x: { id: string }) => x.id === v1.id);
+  assert.equal(afterCleared.target, undefined);
+  assert.equal(afterCleared.targetDate, undefined);
+  assert.equal(afterCleared.pinned, true);
+
+  // Partial save omitting reminder preserves existing reminder, and pinned: null unpins cleanly
+  await post({ ...card, id: v1.id, title: "Become an AI Engineer", reminder: "08:45" });
+  const keepRem = await post({ ...card, id: v1.id, title: "Become an AI Engineer", pinned: null });
+  assert.equal(keepRem.status, 200);
+  const kept = (await keepRem.json()).items.find((x: { id: string }) => x.id === v1.id);
+  assert.equal(kept.reminder, "08:45");
+  assert.equal(kept.pinned, undefined);
+  // Re-pin v1 for summary/helper assertions below
+  await post({ action: "pin", id: v1.id, pinned: true });
+
+  // Context summary includes North Star and target details
+  const summary = visionSummaryForContext("2026-12-25");
+  assert.match(summary.text, /NORTH STAR/i);
+  assert.match(summary.text, /Sub 50 minutes/);
+  assert.match(summary.text, /target date 2027-03-15/);
+
+  // Pure helper checks: streak survives morning (today unchecked) and counts consecutive days
+  assert.equal(visionStreak(["2026-12-22", "2026-12-23", "2026-12-24"], "2026-12-25"), 3);
+  assert.equal(visionStreak(["2026-12-23", "2026-12-24", "2026-12-25"], "2026-12-25"), 3);
+  assert.equal(visionStreak(["2026-12-22", "2026-12-23"], "2026-12-25"), 0);
+  assert.equal(visionDaysLeft("2026-12-30", "2026-12-25"), 5);
+  assert.equal(visionDaysLeft("2026-12-25", "2026-12-25"), 0);
+  assert.equal(visionDaysLeft("2026-12-20", "2026-12-25"), -5);
+  assert.equal(visionDaysLeft(undefined, "2026-12-25"), null);
+  assert.equal(visionTrail(["2026-12-24", "2026-12-25"], "2026-12-25", 7).filter((d) => d.done).length, 2);
+  assert.equal(pickNorthStar(items3, "2026-12-25")?.id, v1.id);
+});

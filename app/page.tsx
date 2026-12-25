@@ -3,10 +3,14 @@ import Link from "next/link";
 import { SplitReveal } from "@/components/calm-motion";
 import { AgentLogo } from "@/components/agent-logo";
 import { CoreStage, type Dock } from "@/components/core-stage";
+import { HomeVision } from "@/components/home-vision";
 import { MissionStrip } from "@/components/mission-strip";
 import { HomeDay } from "@/components/home-day";
 import { Horizon } from "@/components/horizon";
 import { tally } from "@/lib/day-tally";
+import { dailyRitual } from "@/lib/daily-ritual";
+import { todayGoalSteps } from "@/lib/goal-bridge";
+import { readVisionSafe } from "@/lib/vision";
 
 import { InboxList } from "@/components/inbox-list";
 import { Dot, Empty, Panel } from "@/components/kit";
@@ -56,7 +60,12 @@ const More = ({ href, children }: { href: string; children: React.ReactNode }) =
 
 async function Home() {
   if (!isOwner()) redirect("/calendar"); // Home is the agents' control room; everyone else starts on Today
-  const progress=tally(coachNow().day);
+  const nowCoach = coachNow();
+  const progress = tally(nowCoach.day);
+  const visions = readVisionSafe();
+  const goalSteps = todayGoalSteps(nowCoach.day);
+  const ritual = dailyRitual(nowCoach.day, nowCoach.tz);
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: nowCoach.tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(nowCoach.now));
   const usage = planUsage();
   const jobs = listJobs();
   const heartbeat = readHeartbeat();
@@ -118,10 +127,12 @@ async function Home() {
             {state.length > 0 && ` · ${state.join(" · ")}`}.
           </p>
         </div>
-        <div className="mt-5 flex flex-wrap gap-2"><Link className="dawn-action" href="/calendar#vision">Vision board</Link><Link className="dawn-tool" href="/calendar#quick-block">Block time</Link><Link className="dawn-tool" href="/mirror">Reflect</Link></div>
+        <div className="mt-5 flex flex-wrap gap-2"><Link className="dawn-action" href="/calendar#plan">Plan today</Link><Link className="dawn-tool" href="/calendar#quick-block">Block time</Link><Link className="dawn-tool" href="/mirror">Reflect</Link></div>
       </header>
 
-      <MissionStrip now={coachNow()} goals={goalProgress()} />
+      <HomeVision initial={visions} today={nowCoach.day} clock={clock} tz={nowCoach.tz} goalSteps={goalSteps} ritual={ritual} />
+
+      <MissionStrip now={nowCoach} goals={goalProgress()} />
 
       {day && HomeDay({ day }) /* called now: it reads data */}
 
